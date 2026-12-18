@@ -285,6 +285,16 @@ h1,h2,h3,h4{margin:0; font-weight:700}
 .emp-all b{color:#12332a}
 .empty{padding:16px 8px;text-align:center;color:#8a9994;font-size:13px}
 .row .line-del{flex:0 0 auto;margin-right:6px}
+.cloud-h{font-size:15px;font-weight:800;color:#12332a;margin-bottom:6px}
+.cloud-st{display:inline-block;font-size:12.5px;font-weight:800;border-radius:8px;padding:4px 9px;margin:2px 0 8px;background:#eef3f1;color:#3c5b52}
+.cloud-st.cloud-synced{background:#e6f4ec;color:#1c7a4a}
+.cloud-st.cloud-pending,.cloud-st.cloud-busy{background:#fdf3dc;color:#8a6a1c}
+.cloud-st.cloud-offline,.cloud-st.cloud-error{background:#fdeceb;color:#932a22}
+.cloud-st.cloud-off,.cloud-st.cloud-signedout{background:#eef3f1;color:#5c6f68}
+.cloud-chip{margin-top:-6px}
+.cloud-chip.cloud-synced b{color:#1c7a4a}
+.cloud-chip.cloud-pending b,.cloud-chip.cloud-busy b{color:#8a6a1c}
+.cloud-chip.cloud-offline b,.cloud-chip.cloud-error b{color:#932a22}
 .seg.three-seg button{font-size:12.5px; padding:9px 2px}
 .doc{position:relative; overflow:hidden}
 .doc .d-wm{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:110px; font-weight:800; color:rgba(179,53,44,.07); transform:rotate(-30deg); pointer-events:none; letter-spacing:8px; -webkit-print-color-adjust:exact; print-color-adjust:exact}
@@ -499,6 +509,7 @@ function save() {
     }
   }
   render();
+  if (typeof cloudTouch === 'function') cloudTouch();
 }
 
 /* ---------- lookups ---------- */
@@ -825,6 +836,7 @@ function viewHome() {
     '<div class="sub"><span>داخل <b class="tnum">' + fmtN(inSum) + '</b></span>' +
     '<span>خارج <b class="tnum">' + fmtN(outSum + expSum) + '</b></span></div></div>';
   h += bkLineHTML();
+  h += cloudHomeChip();
 
   h += '<div class="stat-grid">' +
     '<div class="stat" data-act="go-acc" data-kind="customer"><span class="lbl">مستحق عند العملاء</span><span class="val in tnum">' + fmtN(cu.owed) + '</span></div>' +
@@ -975,6 +987,7 @@ function viewMore() {
     ['employees', 'الموظفين', state.employees.length + ' موظف'],
     ['reports', 'التقارير والطباعة', 'خزنة · مبيعات · مخزن · أرصدة'],
     ['settings', 'بيانات الشركة واللوجو', 'تظهر على كل مستند'],
+    ['cloud', 'المزامنة مع الكمبيوتر', cloudStatusText()],
     ['backup', 'النسخة الاحتياطية', state.meta.lastBackupAt ? 'آخر نسخة ' + fmtDate(state.meta.lastBackupAt.slice(0, 10)) : 'لسه ما اتعملتش'],
     ['install', 'تركيب التطبيق على الموبايل', 'خطوات مصوّرة بالكلام'],
     ['about', 'عن البرنامج', 'الإصدار 1.0']
@@ -3489,6 +3502,457 @@ function delEmpMove(id) {
   sheetEmpDetail(m.empId);
 }
 
+/* ================= المزامنة مع الكمبيوتر (Supabase) =================
+   المحلي هو الأصل: التطبيق بيفتح ويشتغل من غير نت ومن غير تسجيل دخول.
+   السحابة طبقة فوق كده بس: بتزامن السجلات سجل سجل، وبتحتفظ بالنسخة اللي
+   بتتغلب في أي تعارض عشان ترجعها. مفيش حفظ تلقائي للبيانات — الحفظ زي ما هو. */
+var CLOUD_APP = '@@CLOUDAPP@@';
+var CLOUD_CFG_KEY = KEY + '_cloud';
+var CLOUD_SES_KEY = KEY + '_session';
+var CLOUD_META_KEY = KEY + '_syncmeta';
+var CLOUD_LAST_KEY = KEY + '_lastpull';
+var CLOUD_CONF_KEY = KEY + '_conflicts';
+var CLOUD_STATE = { busy: false, last: '', err: '', pending: 0, offline: false, lastPull: '' };
+var CLOUD_AUTO = true;
+function cloudAutoOff() { CLOUD_AUTO = false; }
+function cloudStateEmpty() {
+  var n = 0;
+  CLOUD_COLLS.forEach(function (c) { if (Array.isArray(state[c])) n += state[c].length; });
+  return n === 0;
+}
+
+var CLOUD_COLLS = ['parties', 'items', 'invoices', 'vouchers', 'expenses', 'proformas', 'materials', 'matMoves', 'employees', 'empMoves'];
+
+function cloudCfg() {
+  try { var c = JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || 'null'); return (c && c.url && c.key) ? c : null; }
+  catch (e) { return null; }
+}
+function cloudSetCfg(url, key) {
+  var u = String(url || '').trim().replace(/\/+$/, '');
+  var k = String(key || '').trim();
+  if (!/^https?:\/\//.test(u)) { toast('لينك المشروع لازم يبدأ بـ https://'); return false; }
+  if (k.length < 20) { toast('المفتاح شكله مش صح'); return false; }
+  try { localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify({ url: u, key: k })); } catch (e) { return false; }
+  return true;
+}
+function cloudConfigured() { return !!cloudCfg(); }
+function cloudSession() {
+  try { var s = JSON.parse(localStorage.getItem(CLOUD_SES_KEY) || 'null'); return (s && s.access_token) ? s : null; }
+  catch (e) { return null; }
+}
+function cloudSetSession(s) {
+  try {
+    if (s) localStorage.setItem(CLOUD_SES_KEY, JSON.stringify(s));
+    else localStorage.removeItem(CLOUD_SES_KEY);
+  } catch (e) {}
+}
+function cloudSignedIn() { return !!cloudSession(); }
+function cloudMeta() {
+  try { return JSON.parse(localStorage.getItem(CLOUD_META_KEY) || '{}'); } catch (e) { return {}; }
+}
+function cloudSetMeta(m) { try { localStorage.setItem(CLOUD_META_KEY, JSON.stringify(m)); } catch (e) {} }
+function cloudConflicts() {
+  try { return JSON.parse(localStorage.getItem(CLOUD_CONF_KEY) || '[]'); } catch (e) { return []; }
+}
+function cloudSetConflicts(list) { try { localStorage.setItem(CLOUD_CONF_KEY, JSON.stringify(list.slice(-30))); } catch (e) {} }
+
+/* ---------- نداءات ---------- */
+function cloudFetch(path, opt) {
+  var c = cloudCfg();
+  if (!c) return Promise.reject(new Error('no-config'));
+  opt = opt || {};
+  var headers = { apikey: c.key, 'Content-Type': 'application/json' };
+  if (opt.token) headers.Authorization = 'Bearer ' + opt.token;
+  else if (opt.auth !== false) {
+    var s = cloudSession();
+    if (s) headers.Authorization = 'Bearer ' + s.access_token;
+  }
+  if (opt.prefer) headers.Prefer = opt.prefer;
+  return fetch(c.url + path, {
+    method: opt.method || 'GET',
+    headers: headers,
+    body: opt.body ? JSON.stringify(opt.body) : undefined
+  }).then(function (res) {
+    if (!res.ok) {
+      return res.text().then(function (t) {
+        var e = new Error('http-' + res.status);
+        e.status = res.status; e.detail = t.slice(0, 300);
+        throw e;
+      });
+    }
+    return res.text().then(function (t) {
+      if (!t) return null;
+      try { return JSON.parse(t); } catch (e) { return null; }
+    });
+  });
+}
+
+/* ---------- تسجيل الدخول ---------- */
+function cloudSaveAuth(data) {
+  if (!data || !data.access_token) return null;
+  var s = {
+    access_token: data.access_token, refresh_token: data.refresh_token,
+    expires_at: Date.now() + (num(data.expires_in) || 3600) * 1000 - 30000,
+    email: (data.user && data.user.email) || '',
+    user_id: (data.user && data.user.id) || ''
+  };
+  cloudSetSession(s);
+  return s;
+}
+function cloudToken() {
+  var s = cloudSession();
+  if (!s) return Promise.reject(new Error('no-session'));
+  if (Date.now() < s.expires_at) return Promise.resolve(s.access_token);
+  if (!s.refresh_token) return Promise.reject(new Error('no-refresh'));
+  return cloudFetch('/auth/v1/token?grant_type=refresh_token', {
+    method: 'POST', body: { refresh_token: s.refresh_token }, auth: false
+  }).then(function (d) {
+    var ns = cloudSaveAuth(d);
+    if (!ns) throw new Error('refresh-failed');
+    return ns.access_token;
+  });
+}
+function cloudSignIn(email, password) {
+  return cloudFetch('/auth/v1/token?grant_type=password', {
+    method: 'POST', body: { email: email, password: password }, auth: false
+  }).then(function (d) {
+    var s = cloudSaveAuth(d);
+    if (!s) throw new Error('signin-failed');
+    return s;
+  });
+}
+function cloudSignUp(email, password) {
+  return cloudFetch('/auth/v1/signup', {
+    method: 'POST', body: { email: email, password: password }, auth: false
+  }).then(function (d) {
+    if (d && d.access_token) return cloudSaveAuth(d);
+    if (d && d.session && d.session.access_token) return cloudSaveAuth(d.session);
+    return null;   /* الحساب اتعمل ومحتاج تأكيد إيميل */
+  });
+}
+
+/* ---------- السجلات ---------- */
+function cloudHash(o) {
+  var s = JSON.stringify(o);
+  var h = 5381;
+  for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(36) + '.' + s.length;
+}
+function cloudRecords() {
+  var out = {};
+  CLOUD_COLLS.forEach(function (c) {
+    var arr = state[c];
+    if (!Array.isArray(arr)) return;
+    arr.forEach(function (r) { if (r && r.id) out[c + ':' + r.id] = r; });
+  });
+  out['singleton:settings'] = state.settings;
+  out['singleton:counters'] = state.counters;
+  return out;
+}
+function cloudPendingCount() {
+  var recs = cloudRecords(), meta = cloudMeta(), n = 0;
+  Object.keys(recs).forEach(function (k) { if (!meta[k] || meta[k].h !== cloudHash(recs[k])) n++; });
+  Object.keys(meta).forEach(function (k) { if (!recs[k] && !meta[k].del) n++; });
+  return n;
+}
+function cloudStatus() {
+  if (!cloudConfigured()) return 'off';
+  if (!cloudSignedIn()) return 'signedout';
+  if (CLOUD_STATE.busy) return 'busy';
+  if (CLOUD_STATE.offline) return 'offline';
+  if (CLOUD_STATE.err) return 'error';
+  if (cloudPendingCount() > 0) return 'pending';
+  return 'synced';
+}
+function cloudStatusText() {
+  var s = cloudStatus();
+  if (s === 'off') return 'مش متظبط';
+  if (s === 'signedout') return 'مش مسجل دخول';
+  if (s === 'busy') return 'بيزامن…';
+  if (s === 'offline') return 'أوفلاين — هيزامن لما النت يرجع';
+  if (s === 'error') return 'آخر مزامنة فشلت';
+  if (s === 'pending') return 'فيه ' + cloudPendingCount() + ' تغيير مستني';
+  return 'متزامن';
+}
+
+/* ---------- التطبيق المحلي ---------- */
+function cloudRemoveLocal(coll, id) {
+  if (coll.indexOf('singleton:') === 0) return false;
+  var arr = state[coll];
+  if (!Array.isArray(arr)) return false;
+  var before = arr.length;
+  state[coll] = arr.filter(function (r) { return r.id !== id; });
+  return state[coll].length !== before;
+}
+function cloudUpsertLocal(coll, id, payload) {
+  if (coll.indexOf('singleton:') === 0) {
+    var k = coll.slice(10);
+    if (k === 'settings' && payload) { state.settings = Object.assign({}, state.settings, payload); return true; }
+    if (k === 'counters' && payload) {
+      Object.keys(payload).forEach(function (x) { state.counters[x] = Math.max(num(state.counters[x]), num(payload[x])); });
+      return true;
+    }
+    return false;
+  }
+  var arr = state[coll];
+  if (!Array.isArray(arr)) return false;
+  for (var i = 0; i < arr.length; i++) {
+    if (arr[i].id === id) { arr[i] = payload; return true; }
+  }
+  arr.push(payload);
+  return true;
+}
+
+/* ---------- المزامنة ---------- */
+function cloudSync(reason, full) {
+  if (!cloudConfigured() || !cloudSignedIn()) return Promise.resolve({ skipped: true });
+  if (CLOUD_STATE.busy) return Promise.resolve({ skipped: true });
+  CLOUD_STATE.busy = true; CLOUD_STATE.err = '';
+  var sess = cloudSession();
+  var pulledCount = 0, pushedCount = 0, conflictCount = 0;
+  return cloudToken().then(function (tok) {
+    /* أول مرة على الجهاز ده: لو فيه بيانات محلية ترفع الأول ومتسألش السحابة،
+       ولو الجهاز فاضي تنزّل اللي في السحابة. */
+    var firstEver = !localStorage.getItem(CLOUD_LAST_KEY) && Object.keys(cloudMeta()).length === 0;
+    var pushOnly = firstEver && !cloudStateEmpty();
+    var adoptAll = firstEver && cloudStateEmpty();
+    var preMeta = cloudMeta(), preRecs = cloudRecords(), deletedLocally = {};
+    Object.keys(preMeta).forEach(function (k) {
+      if (!preRecs[k] && !preMeta[k].del) deletedLocally[k] = preMeta[k];
+    });
+    var since = full ? '1970-01-01T00:00:00.000Z' : (localStorage.getItem(CLOUD_LAST_KEY) || '1970-01-01T00:00:00.000Z');
+    var pullStep = pushOnly ? Promise.resolve({ pushOnly: true }) :
+      cloudFetch('/rest/v1/alsamir_rows?select=coll,rec_id,payload,updated_at,deleted,client_t&app=eq.' +
+        encodeURIComponent(CLOUD_APP) + '&updated_at=gt.' + encodeURIComponent(since) +
+        '&order=updated_at.asc&limit=2000', { token: tok });
+    return pullStep.then(function (rows) {
+      if (rows && rows.pushOnly) { rows = []; pulledCount = 0; }
+      rows = rows || [];
+      pulledCount = rows.length;
+      /* ---------- 1) نستقبل الأول ونحل التعارض، وبعدين نرفع ---------- */
+      var meta = cloudMeta();
+      var conflicts = cloudConflicts();
+      var changed = false;
+      var maxT = since;
+      rows.forEach(function (row) {
+        var k = row.coll + ':' + row.rec_id;
+        if (row.updated_at && row.updated_at > maxT) maxT = row.updated_at;
+        var recs = cloudRecords();
+        var local = recs[k];
+        var lh = local ? cloudHash(local) : null;
+        var m = meta[k] || {};
+        var localChanged = adoptAll ? false : (local ? (m.h !== lh) : !!m.h);
+        var srvT = String(row.client_t || row.updated_at || '');
+        if (deletedLocally[k]) {
+          /* اتمسح هنا ولسه ما اترفعش: نمسحه إلا لو السحابة أحدث منه */
+          if (srvT > String(deletedLocally[k].t || '')) {
+            cloudUpsertLocal(row.coll, row.rec_id, row.payload);
+            meta[k] = { h: cloudHash(row.payload), t: srvT, del: false };
+            delete deletedLocally[k];
+            changed = true;
+          }
+          return;
+        }
+        if (row.deleted) {
+          if (!local) { meta[k] = { h: '', t: srvT, del: true }; return; }
+          if (!localChanged) { cloudRemoveLocal(row.coll, row.rec_id); meta[k] = { h: '', t: srvT, del: true }; changed = true; return; }
+          if (srvT >= String(m.t || '')) {
+            conflicts.push({ at: nowISO(), coll: row.coll, rec_id: row.rec_id, payload: local, why: 'اتمسح من الجهاز التاني' });
+            conflictCount++;
+            cloudRemoveLocal(row.coll, row.rec_id);
+            meta[k] = { h: '', t: srvT, del: true };
+            changed = true;
+          }
+          return;
+        }
+        if (!local) {
+          cloudUpsertLocal(row.coll, row.rec_id, row.payload);
+          meta[k] = { h: cloudHash(row.payload), t: srvT, del: false };
+          changed = true; return;
+        }
+        if (!localChanged) {
+          var hSrv = cloudHash(row.payload);
+          if (hSrv !== lh) { cloudUpsertLocal(row.coll, row.rec_id, row.payload); changed = true; }
+          meta[k] = { h: hSrv, t: srvT, del: false };
+          return;
+        }
+        /* الاتنين اتغيروا: الأحدث في التعديل يكسب، والخاسر بيتحفظ */
+        if (srvT >= String(m.t || '')) {
+          conflicts.push({ at: nowISO(), coll: row.coll, rec_id: row.rec_id, payload: local, why: 'اتعدل من الجهاز التاني' });
+          conflictCount++;
+          cloudUpsertLocal(row.coll, row.rec_id, row.payload);
+          meta[k] = { h: cloudHash(row.payload), t: srvT, del: false };
+          changed = true;
+        }
+      });
+      cloudSetConflicts(conflicts);
+      cloudSetMeta(meta);
+      if (maxT > since) localStorage.setItem(CLOUD_LAST_KEY, maxT);
+      if (changed) save();
+
+      /* ---------- 2) نرفع اللي لسه محتاج يترفع ---------- */
+      var recs2 = cloudRecords();
+      var meta2 = cloudMeta();
+      var nowIso = new Date().toISOString();
+      var rowsOut = [];
+      Object.keys(recs2).forEach(function (k) {
+        var h = cloudHash(recs2[k]);
+        if (meta2[k] && meta2[k].h === h && !meta2[k].del) return;
+        var parts = k.split(':');
+        rowsOut.push({
+          user_id: sess.user_id, app: CLOUD_APP, coll: parts[0], rec_id: k.slice(parts[0].length + 1),
+          payload: recs2[k], deleted: false, client_t: nowIso
+        });
+      });
+      Object.keys(meta2).forEach(function (k) {
+        if (recs2[k] || meta2[k].del) return;
+        var parts = k.split(':');
+        rowsOut.push({
+          user_id: sess.user_id, app: CLOUD_APP, coll: parts[0], rec_id: k.slice(parts[0].length + 1),
+          payload: null, deleted: true, client_t: nowIso
+        });
+      });
+      var pushStep = rowsOut.length ? cloudFetch('/rest/v1/alsamir_rows?on_conflict=user_id,app,coll,rec_id', {
+        method: 'POST', token: tok, prefer: 'resolution=merge-duplicates,return=minimal', body: rowsOut
+      }).then(function () {
+        pushedCount = rowsOut.length;
+        rowsOut.forEach(function (r) {
+          var k = r.coll + ':' + r.rec_id;
+          if (r.deleted) meta2[k] = { h: '', t: r.client_t, del: true };
+          else meta2[k] = { h: cloudHash(r.payload), t: r.client_t, del: false };
+        });
+        cloudSetMeta(meta2);
+      }) : Promise.resolve();
+      return pushStep.then(function () {
+        if (pushOnly && !localStorage.getItem(CLOUD_LAST_KEY)) {
+          localStorage.setItem(CLOUD_LAST_KEY, nowIso);
+        }
+        CLOUD_STATE.last = nowIso;
+        CLOUD_STATE.offline = false;
+        CLOUD_STATE.busy = false;
+        CLOUD_STATE.err = '';
+        return { pulled: pulledCount, pushed: pushedCount, conflicts: conflictCount, changed: changed };
+      });
+    });
+  }).catch(function (e) {
+    CLOUD_STATE.busy = false;
+    CLOUD_STATE.err = (e && e.message) || 'error';
+    CLOUD_STATE.offline = (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+      /Failed to fetch|NetworkError|no-config/.test(CLOUD_STATE.err);
+    throw e;
+  });
+}
+
+/* سطر حالة المزامنة في الرئيسية */
+function cloudHomeChip() {
+  if (!cloudConfigured()) return '';
+  var st = cloudStatus();
+  return '<div class="bk-line cloud-chip cloud-' + st + '">' +
+    '<span>المزامنة: <b>' + esc(cloudStatusText()) + '</b></span>' +
+    '<button class="bk-go" data-act="cloud">' + (cloudSignedIn() ? 'فتح' : 'دخول') + '</button></div>';
+}
+/* بعد أي حفظ: مزامنة مؤجلة قصيرة لو مسجل دخول */
+var cloudTimer = null;
+function cloudTouch() {
+  if (!cloudConfigured() || !cloudSignedIn()) return;
+  /* بنسجّل وقت التعديل المحلي فورًا، عشان لو حصل تعارض نعرف الأحدث */
+  try {
+    var recs = cloudRecords(), meta = cloudMeta(), nowIso = new Date().toISOString(), dirty = false;
+    Object.keys(recs).forEach(function (k) {
+      var h = cloudHash(recs[k]);
+      if (!meta[k] || meta[k].h !== h) {
+        meta[k] = { h: meta[k] ? meta[k].h : '', t: nowIso, del: false };
+        dirty = true;
+      }
+    });
+    if (dirty) cloudSetMeta(meta);
+  } catch (e) {}
+  if (!CLOUD_AUTO) return;
+  if (cloudPendingCount() === 0) return;
+  clearTimeout(cloudTimer);
+  cloudTimer = setTimeout(function () { if (CLOUD_AUTO) cloudSync('save').catch(function () {}); }, 1500);
+}
+function cloudBoot() {
+  if (!CLOUD_AUTO) return;
+  try {
+    window.addEventListener('online', function () { if (CLOUD_AUTO) cloudSync('online').catch(function () {}); });
+    document.addEventListener('visibilitychange', function () {
+      if (CLOUD_AUTO && document.visibilityState === 'visible' && Date.now() - new Date(CLOUD_STATE.last || 0).getTime() > 60000) {
+        cloudSync('visible').catch(function () {});
+      }
+    });
+    if (cloudConfigured() && cloudSignedIn()) {
+      setTimeout(function () { if (CLOUD_AUTO) cloudSync('boot', true).catch(function () {}); }, 2500);
+    }
+  } catch (e) {}
+}
+
+/* ---------- الشاشات ---------- */
+function cloudSheet() {
+  var cfg = cloudCfg(), s = cloudSession();
+  var body = '';
+  if (!cfg) {
+    body = '<div class="card"><div class="cloud-h">تظبيط المزامنة</div>' +
+      '<div class="hint">التطبيق شغال عادي من غير ده. لو عايز نفس البيانات على الموبايل والكمبيوتر، حط بيانات مشروع Supabase مرة واحدة.</div>' +
+      '<div class="field"><label>Project URL</label><input class="input" id="clUrl" dir="ltr" placeholder="https://xxxx.supabase.co" value=""></div>' +
+      '<div class="field"><label>anon key</label><input class="input" id="clKey" dir="ltr" placeholder="eyJhbGciOi..." value=""></div>' +
+      '<div class="hint">هتلاقيهم في Supabase: Project Settings ← API.</div></div>';
+    openSheet('المزامنة', body, '<button class="btn block" data-act="cloud-save-cfg">حفظ التظبيط</button>');
+    return;
+  }
+  if (!s) {
+    body = '<div class="card"><div class="cloud-h">تسجيل الدخول</div>' +
+      '<div class="hint">سجّل دخول بنفس الإيميل والباسورد على الموبايل والكمبيوتر، وهتشوف نفس البيانات في الاتنين.</div>' +
+      '<div class="field"><label>الإيميل</label><input class="input" id="clEmail" dir="ltr" inputmode="email" placeholder="name@example.com"></div>' +
+      '<div class="field"><label>الباسورد</label><input class="input" id="clPass" dir="ltr" type="password" placeholder="••••••••"></div>' +
+      '<div class="hint">أول مرة: اضغط «حساب جديد» بنفس البيانات، وبعدين فعّل الحساب من لينك الإيميل لو طلب منك.</div></div>' +
+      '<div class="hint" style="margin-top:10px">' + esc(cfg.url) + '</div>';
+    openSheet('المزامنة', body,
+      '<div class="btn-row"><button class="btn sm" data-act="cloud-signin">دخول</button>' +
+      '<button class="btn sm ghost" data-act="cloud-signup">حساب جديد</button></div>' +
+      '<div class="btn-row" style="margin-top:8px"><button class="btn sm ghost" data-act="cloud-reset-cfg">تغيير المشروع</button></div>');
+    return;
+  }
+  var st = cloudStatus();
+  var conf = cloudConflicts();
+  body = '<div class="card">' +
+    '<div class="cloud-h">' + esc(s.email || '') + '</div>' +
+    '<div class="cloud-st cloud-' + st + '">' + esc(cloudStatusText()) + '</div>' +
+    '<div class="hint">' + (CLOUD_STATE.last ? 'آخر مزامنة: ' + esc(fmtDT(CLOUD_STATE.last)) : 'لسه ما زامنش') +
+      (CLOUD_STATE.err ? '<br>آخر خطأ: ' + esc(CLOUD_STATE.err) : '') + '</div>' +
+    '<div class="hint">التغييرات اللي بتتعمل هنا بتتبعت لوحدها. أي تعديل من الجهاز التاني بيوصل هنا في أول مزامنة.</div></div>' +
+    (conf.length ? '<div class="card"><div class="cloud-h">نسخ اتحفظت من تعارض</div>' +
+      conf.slice().reverse().slice(0, 8).map(function (c, i) {
+        return '<div class="row"><div class="row-main"><div class="row-t">' + esc(c.coll) + ' · ' + esc(c.rec_id) + '</div>' +
+          '<div class="row-s">' + esc(c.why || '') + ' · ' + esc(fmtDT(c.at)) + '</div></div>' +
+          '<button class="link" data-act="cloud-conflict" data-i="' + (conf.length - 1 - i) + '">رجّعها</button></div>';
+      }).join('') + '</div>' : '');
+  openSheet('المزامنة', body,
+    '<button class="btn block" data-act="cloud-now">زامن الآن</button>' +
+    '<div class="btn-row" style="margin-top:8px"><button class="btn sm ghost" data-act="cloud-out">خروج</button>' +
+    '<button class="btn sm ghost" data-act="cloud-reset-cfg">تغيير المشروع</button></div>');
+}
+
+function cloudDoSignIn(up) {
+  var email = ($('#clEmail').value || '').trim();
+  var pass = $('#clPass').value || '';
+  if (!email || pass.length < 6) { toast('اكتب إيميل وباسورد 6 حروف على الأقل'); return; }
+  var t = toast(up ? 'بيعمل حساب…' : 'بيدخل…');
+  (up ? cloudSignUp(email, pass) : cloudSignIn(email, pass)).then(function (s) {
+    if (!s) { toast('الحساب اتعمل — فعّله من لينك الإيميل وبعدين اضغط دخول'); return; }
+    closeSheet();
+    toast('تم الدخول — بيعمل أول مزامنة');
+    cloudSync('signin', true).then(function (r) {
+      toast('اتزامن: ' + (r && r.pulled ? r.pulled + ' سجل من السحابة' : 'البيانات اترفعت'));
+      cloudSheet(); render();
+    }).catch(function (e) { toast('دخلت بس المزامنة فشلت: ' + ((e && e.message) || '')); });
+  }).catch(function (e) {
+    var m = (e && e.message) || '';
+    if (m === 'http-400' || m === 'http-422') toast(up ? 'الإيميل ده مستعمل أو الباسورد ضعيف' : 'الإيميل أو الباسورد غلط');
+    else toast('مش قادر أوصل للسحابة: ' + m);
+  });
+}
+
 /* ---------- actions ---------- */
 var pendingRestore = null, pendingRestoreKind = '', pendingLogo = undefined, draftPartyPick = false;
 
@@ -3611,6 +4075,35 @@ function handleAct(act, ds) {
     case 'reports': sheetReports(); break;
     case 'settings': pendingLogo = undefined; sheetSettings(); break;
     case 'backup': sheetBackup(); break;
+    case 'cloud': cloudSheet(); break;
+    case 'cloud-save-cfg':
+      if (cloudSetCfg($('#clUrl').value, $('#clKey').value)) { closeSheet(); toast('اتظبط — سجّل دخول'); cloudSheet(); render(); }
+      break;
+    case 'cloud-reset-cfg':
+      if (confirm('تمسح تظبيط المشروع من الجهاز ده؟ البيانات المحلية مش هتتأثر.')) {
+        try { localStorage.removeItem(CLOUD_CFG_KEY); localStorage.removeItem(CLOUD_SES_KEY); } catch (e) {}
+        closeSheet(); cloudSheet(); render();
+      }
+      break;
+    case 'cloud-signin': cloudDoSignIn(false); break;
+    case 'cloud-signup': cloudDoSignIn(true); break;
+    case 'cloud-out':
+      cloudSetSession(null); closeSheet(); render();
+      toast('خرجت — بياناتك لسه على الجهاز');
+      break;
+    case 'cloud-now':
+      cloudSync('manual', true).then(function () { toast('تمت المزامنة'); cloudSheet(); render(); })
+        .catch(function (e) { toast('فشلت المزامنة: ' + ((e && e.message) || '')); cloudSheet(); });
+      break;
+    case 'cloud-conflict': {
+      var cl = cloudConflicts(), ci = num(ds.i), item = cl[ci];
+      if (item) {
+        cloudUpsertLocal(item.coll, item.rec_id, item.payload);
+        cl.splice(ci, 1); cloudSetConflicts(cl);
+        save(); closeSheet(); toast('رجعت النسخة القديمة — هتترفع في أول مزامنة');
+      }
+      break;
+    }
     case 'bk-notify': bkAskNotify(); break;
     case 'bk-later': ui.bkHidden = true; render(); break;
     case 'install': sheetInstall(); break;
@@ -4218,6 +4711,7 @@ load();
 render();
 bind();
 bkBoot();
+cloudBoot();
 if (!storeOk) {
   setTimeout(function () { toast('المتصفح مش بيحفظ في المكان ده - اعمل باك أب'); }, 500);
 }
@@ -4240,6 +4734,12 @@ window.__alsamirSupplies = {
   mergeState: mergeState, emptyState: emptyState, updateMvTotals: updateMvTotals,
   pdfMake: pdfMake, pdfShare: pdfShare, pdfFileName: pdfFileName, pdfBuildModel: pdfBuildModel,
   pdfShape: pdfShape, pdfTextWidth: pdfTextWidth, Pdf: Pdf, pdfRender: pdfRender, pdfSafeName: pdfSafeName,
+  cloudCfg: cloudCfg, cloudSetCfg: cloudSetCfg, cloudConfigured: cloudConfigured,
+  cloudSignedIn: cloudSignedIn, cloudSignIn: cloudSignIn, cloudSignUp: cloudSignUp,
+  cloudSync: cloudSync, cloudStatus: cloudStatus, cloudStatusText: cloudStatusText,
+  cloudPendingCount: cloudPendingCount, cloudConflicts: cloudConflicts, cloudSetConflicts: cloudSetConflicts,
+  cloudHash: cloudHash, cloudRecords: cloudRecords, cloudUpsertLocal: cloudUpsertLocal, cloudMeta: cloudMeta,
+  cloudSheet: cloudSheet, cloudHomeChip: cloudHomeChip, cloudAutoOff: cloudAutoOff, CLOUD_STATE: CLOUD_STATE,
   employeeById: employeeById, empMovesOf: empMovesOf, empMonth: empMonth, empAll: empAll,
   sheetEmployees: sheetEmployees, sheetEmployee: sheetEmployee, sheetEmpDetail: sheetEmpDetail,
   sheetEmpPay: sheetEmpPay, saveEmployee: saveEmployee, saveEmpPay: saveEmpPay, delEmpMove: delEmpMove,
