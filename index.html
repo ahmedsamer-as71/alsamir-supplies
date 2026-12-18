@@ -647,14 +647,14 @@ function ledger(id) {
   state.invoices.forEach(function (d) {
     if (d.partyId !== id) return;
     out.push({
-      date: d.date, ts: d.createdAt || '', label: (d.kind === 'invoice' ? 'فاتورة' : 'أمر توريد') + ' #' + d.no,
+      date: d.date, ts: d.createdAt || '', label: (d.kind === 'invoice' ? 'فاتورة' : 'أمر توريد') + ' رقم ' + d.no,
       sub: 'الإجمالي ' + money(docTotal(d)), delta: docDelta(d), ref: 'doc', id: d.id
     });
   });
   state.vouchers.forEach(function (v) {
     if (v.partyId !== id) return;
     out.push({
-      date: v.date, ts: v.createdAt || '', label: (v.kind === 'in' ? 'سند قبض' : 'سند صرف') + ' #' + v.no,
+      date: v.date, ts: v.createdAt || '', label: (v.kind === 'in' ? 'سند قبض' : 'سند صرف') + ' رقم ' + v.no,
       sub: (v.method || '') + (v.note ? ' - ' + v.note : ''), delta: voucherDelta(v), ref: 'voucher', id: v.id
     });
   });
@@ -1292,7 +1292,7 @@ function sheetPartyDetail(id) {
     '<button class="btn sm" data-act="new-doc" data-kind="' + (isC ? 'invoice' : 'supply') + '" data-party="' + p.id + '">' + (isC ? 'فاتورة' : 'أمر توريد') + '</button>' +
     '<button class="btn sm ghost" data-act="new-voucher" data-kind="' + (isC ? 'in' : 'out') + '" data-party="' + p.id + '">' + (isC ? 'سند قبض' : 'سند صرف') + '</button>' +
     '</div>';
-  body += '<div class="card"><div class="card-h"><h3>كشف الحساب</h3><span style="display:flex;gap:12px"><button class="link" data-act="pdf-stmt" data-id="' + p.id + '">PDF</button><button class="link" data-act="print-statement" data-id="' + p.id + '">طباعة</button></span></div>';
+  body += '<div class="card"><div class="card-h"><h3>كشف الحساب</h3><button class="link" data-act="stmt-open" data-id="' + p.id + '">فتح الكشف</button></div>';
   body += ents.length ? '<div class="rows">' + ents.slice().reverse().map(function (e) {
     return '<div class="row"><div class="row-main"><div class="row-t">' + esc(e.label) + '</div>' +
       '<div class="row-s">' + fmtDate(e.date) + (e.sub ? ' · ' + esc(e.sub) : '') + '</div></div>' +
@@ -2934,36 +2934,38 @@ function pdfVoucherModel(v) {
   };
 }
 
-function pdfStatementModel(pid) {
-  var p = party(pid);
-  if (!p) return null;
-  var isC = p.kind === 'customer';
-  var ents = ledger(pid), bal = partyBalance(pid);
-  var debit = 0, credit = 0;
-  ents.forEach(function (e) { if (e.delta > 0) debit += e.delta; else credit += -e.delta; });
-  var rows = ents.map(function (e) {
-    return [fmtDate(e.date) + ' · ' + e.label + (e.sub ? ' - ' + e.sub : ''),
-      e.delta > 0 ? fmtN(e.delta) : '', e.delta < 0 ? fmtN(-e.delta) : '', fmtN(e.balance)];
+function pdfStatementModel(pid, opt) {
+  opt = opt || {};
+  var m = stmtCalc(pid, opt.from, opt.to);
+  if (!m) return null;
+  var p = m.p, isC = m.isC;
+  var rows = [];
+  if (m.showOpening) rows.push(['رصيد سابق', '', '', fmtN(m.opening)]);
+  m.rows.forEach(function (e) {
+    rows.push([fmtDate(e.date) + ' · ' + e.label + (e.sub ? ' - ' + e.sub : ''),
+      e.delta > 0 ? fmtN(e.delta) : '', e.delta < 0 ? fmtN(-e.delta) : '', fmtN(e.stmtBal)]);
   });
   return {
     company: pdfCompany(),
     docTitle: 'كشف حساب ' + (isC ? 'عميل' : 'مورد'),
-    no: '', date: fmtDate(todayStr()),
+    no: '', date: m.periodText,
     partyLabel: isC ? 'العميل' : 'المورد',
     party: { name: p.name || '—', phone: p.phone || '', address: p.address || '' },
-    box2: {
-      k: 'الرصيد الحالي', v: money(Math.abs(bal)),
-      sub: bal > 0 ? (isC ? 'مطلوب منه' : 'مطلوب له') : bal < 0 ? (isC ? 'له عندنا' : 'علينا له') : 'الحساب مظبوط'
-    },
+    box2: { k: 'الرصيد الختامي', v: money(Math.abs(m.closing)), sub: m.balSub },
     cols: PDF_COLS_STMT,
-    rows: rows.length ? rows : [['مفيش حركات', '', '', '']],
-    totals: [['إجمالي المستحق', fmtN(r2(debit))], ['إجمالي المدفوع', fmtN(r2(credit))], ['الرصيد الختامي', fmtN(Math.abs(bal))]],
-    words: tafqitAmount(Math.abs(bal)),
+    rows: rows.length ? rows : [['مفيش حركات في الفترة دي', '', '', '']],
+    totals: [[isC ? 'إجمالي الفواتير' : 'إجمالي فواتير التوريد', fmtN(m.charge)],
+             [isC ? 'إجمالي المدفوع' : 'إجمالي المدفوع له', fmtN(m.pay)],
+             ['الرصيد الختامي', fmtN(Math.abs(m.closing))]],
+    words: tafqitAmount(Math.abs(m.closing)),
     note: '',
-    signs: ['توقيع العميل', 'توقيع المسؤول'],
+    /* كشف الحساب بيتقرا ويتقرر عليه، مش بيتوقّع: من غير سطور توقيع عشان ما يطلعش صفحة فاضية */
+    signs: [],
     watermark: '',
     fileLabel: 'كشف حساب',
-    fileNameNo: fmtDate(todayStr()).replace(/\//g, '-'),
+    fileNameNo: (opt.from || opt.to)
+      ? String(opt.from || '00') + ' إلى ' + String(opt.to || todayStr())
+      : fmtDate(todayStr()).replace(/\//g, '-'),
     fileNameParty: p.name || ''
   };
 }
@@ -3223,17 +3225,17 @@ function pdfFileName(model) {
 }
 
 /* ---------- بناء ومشاركة ---------- */
-function pdfBuildModel(kind, id) {
+function pdfBuildModel(kind, id, opt) {
   if (kind === 'doc') { var d = docById(id); return d ? pdfDocModel(d) : null; }
   if (kind === 'pro') { var p = proformaById(id); return p ? pdfProformaModel(p) : null; }
   if (kind === 'voucher') { var v = voucherById(id); return v ? pdfVoucherModel(v) : null; }
-  if (kind === 'stmt') return pdfStatementModel(id);
+  if (kind === 'stmt') return pdfStatementModel(id, opt);
   if (kind === 'card') return pdfCardModel(id);
   return null;
 }
 
-function pdfMake(kind, id) {
-  var model = pdfBuildModel(kind, id);
+function pdfMake(kind, id, opt) {
+  var model = pdfBuildModel(kind, id, opt);
   if (!model) return Promise.reject(new Error('no model'));
   return pdfLoadLogo().then(function (logo) {
     var pdf = new Pdf();
@@ -3257,9 +3259,9 @@ function pdfDownloadBlob(blob, name) {
   } catch (e) { return false; }
 }
 
-function pdfShare(kind, id) {
+function pdfShare(kind, id, opt) {
   var t = toast('بيجهّز الـPDF…');
-  return pdfMake(kind, id).then(function (res) {
+  return pdfMake(kind, id, opt).then(function (res) {
     var blob = new Blob([res.bytes], { type: 'application/pdf' });
     var file = null;
     try { file = new File([blob], res.filename, { type: 'application/pdf', lastModified: Date.now() }); } catch (e) { file = null; }
@@ -3284,6 +3286,117 @@ function pdfShare(kind, id) {
     toast('حصلت مشكلة في تجهيز الـPDF');
     return 'error';
   });
+}
+
+/* ================= كشف حساب كامل للعميل =================
+   كل فواتير العميل وكل مدفوعاته في مستند واحد بالترتيب الزمني، برصيد جاري
+   بعد كل سطر، وإجماليات في الآخر. الفترة اختيارية: فاضية = من أول حركة.
+   الحساب كله في مكان واحد (stmtCalc) عشان الشاشة والطباعة والـPDF ما يختلفوش. */
+function stmtCalc(pid, from, to) {
+  var p = party(pid); if (!p) return null;
+  var isC = p.kind === 'customer';
+  from = from || ''; to = to || '';
+  var all = ledger(pid), opening = 0, rows = [];
+  all.forEach(function (e) {
+    /* رصيد افتتاحي أو أي حركة قبل الفترة: بيتحوّل لرصيد سابق، مش فاتورة */
+    if (!e.ref) { opening = r2(opening + e.delta); return; }
+    if (from && e.date < from) { opening = r2(opening + e.delta); return; }
+    if (to && e.date > to) return;
+    rows.push(e);
+  });
+  var run = r2(opening), charge = 0, pay = 0;
+  rows.forEach(function (e) {
+    if (e.delta > 0) charge += e.delta; else pay += -e.delta;
+    run = r2(run + e.delta);
+    e.stmtBal = run;
+  });
+  charge = r2(charge); pay = r2(pay);
+  var closing = r2(run);
+  return {
+    p: p, isC: isC, from: from, to: to, rows: rows,
+    opening: r2(opening), charge: charge, pay: pay, closing: closing,
+    count: rows.length, hasRange: !!(from || to), showOpening: r2(opening) !== 0,
+    balSub: closing > 0 ? (isC ? 'مطلوب منه' : 'مطلوب له') : closing < 0 ? (isC ? 'له عندنا' : 'علينا له') : 'الحساب مظبوط',
+    periodText: (!from && !to) ? 'كل الحركات حتى ' + fmtDate(todayStr())
+      : (from && to ? 'من ' + fmtDate(from) + ' إلى ' + fmtDate(to)
+        : from ? 'من ' + fmtDate(from) + ' لحد ' + fmtDate(todayStr())
+          : 'من الأول لحد ' + fmtDate(to))
+  };
+}
+
+function stmtTotRow(k, v, big) {
+  return '<div class="row"><div class="row-main"><div class="row-t"' + (big ? ' style="font-weight:800"' : '') + '>' + esc(k) + '</div></div>' +
+    '<div class="row-side"><div class="row-amt tnum"' + (big ? ' style="font-weight:800"' : '') + '">' + esc(v) + '</div></div></div>';
+}
+
+function sheetStatement(pid) {
+  var m = stmtCalc(pid, ui.stmtFrom, ui.stmtTo);
+  if (!m) return;
+  var p = m.p;
+  var body = '<div class="hero" style="margin-bottom:12px"><div class="lbl">الرصيد الختامي' + (m.hasRange ? ' للفترة' : '') + '</div>' +
+    '<div class="amt tnum" style="font-size:24px">' + fmtN(Math.abs(m.closing)) + ' <small>ج.م</small></div>' +
+    '<div class="sub"><span>' + esc(m.balSub) + '</span><span>' + esc(m.periodText) + '</span></div></div>';
+
+  body += '<div class="card"><div class="card-h"><h3>الفترة</h3>' +
+    (m.hasRange ? '<button class="link" data-act="stmt-all" data-id="' + p.id + '">كل الحركات</button>' : '') + '</div>' +
+    '<div class="two"><div class="field"><label>من تاريخ</label><input class="input" type="date" id="stFrom" value="' + esc(m.from) + '"></div>' +
+    '<div class="field"><label>إلى تاريخ</label><input class="input" type="date" id="stTo" value="' + esc(m.to) + '"></div></div>' +
+    '<button class="btn sm block ghost" data-act="stmt-apply" data-id="' + p.id + '">اعرض الفترة</button>' +
+    '<div class="hint">سيبهم فاضيين لو عايز الكشف كله من أول حركة.</div></div>';
+
+  body += '<div class="card"><div class="card-h"><h3>الإجمالي</h3><span class="muted" style="font-size:12px">' + m.count + ' حركة</span></div>' +
+    '<div class="rows">' +
+    (m.showOpening ? stmtTotRow('رصيد سابق', fmtN(m.opening)) : '') +
+    stmtTotRow(m.isC ? 'إجمالي الفواتير' : 'إجمالي فواتير التوريد', fmtN(m.charge)) +
+    stmtTotRow(m.isC ? 'إجمالي المدفوع' : 'إجمالي المدفوع له', fmtN(m.pay)) +
+    stmtTotRow('الرصيد الختامي', fmtN(Math.abs(m.closing)), true) +
+    '</div></div>';
+
+  body += '<div class="card"><div class="card-h"><h3>الحركات</h3><span class="muted" style="font-size:12px">من الأقدم للأحدث</span></div>' +
+    (m.rows.length ? '<div class="rows">' + m.rows.map(function (e) {
+      return '<div class="row"><div class="row-main"><div class="row-t">' + esc(e.label) + '</div>' +
+        '<div class="row-s">' + fmtDate(e.date) + (e.sub ? ' · ' + esc(e.sub) : '') + '</div></div>' +
+        '<div class="row-side"><div class="row-amt tnum ' + (e.delta >= 0 ? '' : 'in') + '">' + (e.delta >= 0 ? '+' : '') + fmtN(e.delta) + '</div>' +
+        '<div class="row-s tnum">رصيد ' + fmtN(e.stmtBal) + '</div></div></div>';
+    }).join('') + '</div>' : '<div class="empty"><b>مفيش حركات في الفترة دي</b>جرّب توسّع الفترة</div>') + '</div>';
+
+  openSheet('كشف حساب ' + p.name, body,
+    '<button class="btn block" data-act="stmt-pdf" data-id="' + p.id + '">PDF — ابعته واتساب</button>' +
+    '<div class="btn-row" style="margin-top:8px"><button class="btn sm block ghost" data-act="stmt-print" data-id="' + p.id + '">طباعة</button></div>');
+}
+
+/* نسخة الطباعة / PDF اللي بتتفتح من المتصفح */
+function stmtPrintHTML(pid, from, to) {
+  var m = stmtCalc(pid, from, to);
+  if (!m) return '';
+  var p = m.p, isC = m.isC;
+  var rows = '';
+  if (m.showOpening) {
+    rows += '<tr><td class="c">—</td><td>رصيد سابق</td><td class="n"></td><td class="n"></td><td class="n">' + fmtN(m.opening) + '</td></tr>';
+  }
+  rows += m.rows.map(function (e) {
+    return '<tr><td class="c">' + fmtDate(e.date) + '</td><td>' + esc(e.label) + (e.sub ? ' - ' + esc(e.sub) : '') + '</td>' +
+      '<td class="n">' + (e.delta > 0 ? fmtN(e.delta) : '') + '</td>' +
+      '<td class="n">' + (e.delta < 0 ? fmtN(-e.delta) : '') + '</td>' +
+      '<td class="n">' + fmtN(e.stmtBal) + '</td></tr>';
+  }).join('');
+  var tot = '<div class="d-tot"><table>' +
+    (m.showOpening ? '<tr><td class="k">رصيد سابق</td><td class="n">' + fmtN(m.opening) + '</td></tr>' : '') +
+    '<tr><td class="k">' + (isC ? 'إجمالي الفواتير' : 'إجمالي فواتير التوريد') + '</td><td class="n">' + fmtN(m.charge) + '</td></tr>' +
+    '<tr><td class="k">' + (isC ? 'إجمالي المدفوع' : 'إجمالي المدفوع له') + '</td><td class="n">' + fmtN(m.pay) + '</td></tr>' +
+    '<tr class="grand"><td class="k">الرصيد الختامي</td><td class="n">' + fmtN(Math.abs(m.closing)) + '</td></tr>' +
+    '</table></div>';
+  return '<div class="doc">' + coHead() +
+    '<div class="d-title"><b>كشف حساب ' + (isC ? 'عميل' : 'مورد') + '</b><span>' + esc(m.periodText) + '</span></div>' +
+    '<div class="d-parties"><div class="d-box"><div class="k">' + (isC ? 'العميل' : 'المورد') + '</div><div class="v">' + esc(p.name) + '</div>' +
+    (p.phone ? '<div>ت: ' + esc(p.phone) + '</div>' : '') + (p.address ? '<div>' + esc(p.address) + '</div>' : '') + '</div>' +
+    '<div class="d-box"><div class="k">الرصيد الختامي</div><div class="v" style="font-size:15px">' + money(Math.abs(m.closing)) + '</div>' +
+    '<div>' + esc(m.balSub) + '</div></div></div>' +
+    '<table><thead><tr><th style="width:70px">التاريخ</th><th>البيان</th><th style="width:66px">عليه</th><th style="width:66px">له</th><th style="width:74px">الرصيد</th></tr></thead>' +
+    '<tbody>' + (rows || '<tr><td colspan="5" class="c">مفيش حركات في الفترة دي</td></tr>') + '</tbody></table>' +
+    tot +
+    '<div class="d-words">' + esc(tafqitAmount(Math.abs(m.closing))) + '</div>' +
+    dFoot() + '</div>';
 }
 
 /* ================= الموظفون: البيانات والحسابات =================
@@ -4068,6 +4181,11 @@ function handleAct(act, ds) {
     case 'pdf-pro': pdfShare('pro', ds.id); break;
     case 'pdf-voucher': pdfShare('voucher', ds.id); break;
     case 'pdf-stmt': pdfShare('stmt', ds.id); break;
+    case 'stmt-open': ui.stmtFrom = ''; ui.stmtTo = ''; sheetStatement(ds.id); break;
+    case 'stmt-apply': ui.stmtFrom = ($('#stFrom').value || ''); ui.stmtTo = ($('#stTo').value || ''); sheetStatement(ds.id); break;
+    case 'stmt-all': ui.stmtFrom = ''; ui.stmtTo = ''; sheetStatement(ds.id); break;
+    case 'stmt-pdf': pdfShare('stmt', ds.id, { from: ui.stmtFrom, to: ui.stmtTo }); break;
+    case 'stmt-print': printNow(stmtPrintHTML(ds.id, ui.stmtFrom, ui.stmtTo), 'كشف حساب ' + partyName(ds.id)); break;
     case 'pdf-card': pdfShare('card', ds.id); break;
     case 'line-mat-pick': captureDraft(); sheetMatPick(num(ds.i)); break;
     case 'line-mat-set': setLineMaterial(num(pickIdx), ds.id); break;
@@ -4760,6 +4878,7 @@ window.__alsamirSupplies = {
   cloudSync: cloudSync, cloudStatus: cloudStatus, cloudStatusText: cloudStatusText,
   cloudPendingCount: cloudPendingCount, cloudConflicts: cloudConflicts, cloudSetConflicts: cloudSetConflicts,
   cloudHash: cloudHash, cloudRecords: cloudRecords, cloudUpsertLocal: cloudUpsertLocal, cloudMeta: cloudMeta,
+  stmtCalc: stmtCalc, sheetStatement: sheetStatement, stmtPrintHTML: stmtPrintHTML,
   cloudSheet: cloudSheet, cloudHomeChip: cloudHomeChip, cloudAutoOff: cloudAutoOff, CLOUD_STATE: CLOUD_STATE,
   cloudCfgSheet: cloudCfgSheet, cloudCfgDefault: cloudCfgDefault, cloudDefaultCfg: cloudDefaultCfg,
   employeeById: employeeById, empMovesOf: empMovesOf, empMonth: empMonth, empAll: empAll,
