@@ -255,6 +255,18 @@ h1,h2,h3,h4{margin:0; font-weight:700}
 .btn.sm.tight{padding:0 8px; font-size:12.5px; gap:4px}
 .btn.tight{white-space:nowrap}
 .mv-doc{display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted); margin-top:6px}
+.bk-nag{background:linear-gradient(180deg,#fff8ea,#fdf0d9);border:1px solid #e6cd9b;border-radius:14px;padding:12px 13px 10px;margin:0 0 12px}
+.bk-nag h4{margin:0 0 5px;font-size:15px;color:#7a5410;font-weight:800}
+.bk-nag .bk-when{font-size:12.5px;color:#7c5f24;line-height:1.65;margin:0 0 10px}
+.bk-nag .bk-when b{color:#5f4009}
+.bk-row{display:flex;gap:8px;align-items:stretch}
+.bk-row .btn{flex:1 1 0;min-width:0;white-space:nowrap}
+.bk-foot{text-align:left;margin-top:2px}
+.bk-later{background:none;border:0;color:#8a6a2a;font-size:12.5px;font-weight:800;padding:6px 2px;cursor:pointer;text-decoration:underline}
+.bk-hint{font-size:11px;color:#95794a;line-height:1.6;margin-top:4px}
+.bk-line{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#f3f7f5;border:1px solid #e2eae6;border-radius:10px;padding:8px 11px;margin:0 0 12px;font-size:12px;color:#5c6f68;line-height:1.5}
+.bk-line b{color:#1d3a31;font-weight:800}
+.bk-line .bk-go{color:#0f5b4a;font-weight:800;text-decoration:underline;background:none;border:0;font-size:12.5px;padding:2px 0;cursor:pointer;flex:0 0 auto}
 .seg.three-seg button{font-size:12.5px; padding:9px 2px}
 .doc{position:relative; overflow:hidden}
 .doc .d-wm{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:110px; font-weight:800; color:rgba(179,53,44,.07); transform:rotate(-30deg); pointer-events:none; letter-spacing:8px; -webkit-print-color-adjust:exact; print-color-adjust:exact}
@@ -401,7 +413,7 @@ var state = null, storeOk = true, lastDocHTML = '';
 var ui = {
   screen: 'home', docTab: 'invoice', accTab: 'customer', cashFilter: 'all',
   docQ: '', accQ: '', cashFrom: '', cashTo: '', docKind: 'invoice',
-  matQ: '', matGroup: 'all'
+  matQ: '', matGroup: 'all', bkHidden: false
 };
 
 function emptyState() {
@@ -783,18 +795,13 @@ function viewHome() {
       '</div>';
   }
 
-  var lb = state.meta.lastBackupAt;
-  var days = lb ? Math.floor((Date.now() - new Date(lb).getTime()) / 86400000) : null;
-  if (lb === null || days >= 7) {
-    h += '<div class="banner"><div class="b-main"><b>' + (lb ? 'آخر باك أب من ' + days + ' يوم' : 'لسه ما عملتش باك أب') + '</b>' +
-      'ابعت نسخة من بياناتك على الجيميل عشان تبقى في أمان.</div>' +
-      '<button class="btn sm" data-act="backup">باك أب</button></div>';
-  }
+  h += bkHomeHTML();
 
   h += '<div class="hero"><div class="lbl">رصيد الخزنة</div>' +
     '<div class="amt tnum">' + fmtN(bal) + ' <small>ج.م</small></div>' +
     '<div class="sub"><span>داخل <b class="tnum">' + fmtN(inSum) + '</b></span>' +
     '<span>خارج <b class="tnum">' + fmtN(outSum + expSum) + '</b></span></div></div>';
+  h += bkLineHTML();
 
   h += '<div class="stat-grid">' +
     '<div class="stat" data-act="go-acc" data-kind="customer"><span class="lbl">مستحق عند العملاء</span><span class="val in tnum">' + fmtN(cu.owed) + '</span></div>' +
@@ -1725,6 +1732,120 @@ function buildReport(kind, from, to) {
   return reportHTML(isC ? 'أرصدة العملاء' : 'أرصدة الموردين', 'حتى ' + fmtDate(todayStr()), tbl4, sum4);
 }
 
+/* ---------- تذكير النسخة الاحتياطية ----------
+   مفيش نسخة تلقائية: البرنامج بينبّه بس، والنسخة بتتعمل لما هو يضغط.
+   الصفحة المقفولة مش بتنبه (محتاجة سيرفر)، فالتنبيه بيظهر والتطبيق مفتوح،
+   والتذكير جوه التطبيق بيستناه أول ما يفتح. */
+var BK_HOURS = 24;
+
+function bkAgeMs() {
+  var lb = state.meta.lastBackupAt;
+  if (!lb) return null;
+  var t = new Date(lb).getTime();
+  if (!isFinite(t)) return null;
+  return Math.max(0, Date.now() - t);
+}
+function bkOverdue() {
+  var ms = bkAgeMs();
+  return ms === null || ms > BK_HOURS * 3600000;
+}
+function bkAgeText() {
+  var ms = bkAgeMs();
+  if (ms === null) return '';
+  var m = Math.floor(ms / 60000);
+  if (m < 1) return 'من ثواني';
+  if (m < 60) return m === 1 ? 'من دقيقة' : (m === 2 ? 'من دقيقتين' : 'من ' + m + ' دقيقة');
+  var h = Math.floor(m / 60);
+  if (h < 24) return h === 1 ? 'من ساعة' : (h === 2 ? 'من ساعتين' : 'من ' + h + ' ساعة');
+  var d = Math.floor(h / 24);
+  if (d === 1) return 'من يوم';
+  if (d === 2) return 'من يومين';
+  if (d <= 10) return 'من ' + d + ' أيام';
+  return 'من ' + d + ' يوم';
+}
+function bkWhenText() {
+  var lb = state.meta.lastBackupAt;
+  if (!lb) return '';
+  try { return fmtDT(lb); } catch (e) { return ''; }
+}
+function bkNotifyOn() {
+  try { return ('Notification' in window) && Notification.permission === 'granted'; } catch (e) { return false; }
+}
+
+/* الكارت اللي بيظهر في الرئيسية لما النسخة تتأخر */
+function bkHomeHTML() {
+  if (!bkOverdue() || ui.bkHidden) return '';
+  var lb = state.meta.lastBackupAt;
+  var title = lb ? 'النسخة الاحتياطية اتأخرت' : 'لسه ما عملتش ولا نسخة احتياطية';
+  var when = lb
+    ? 'آخر نسخة كانت <b>' + esc(bkAgeText()) + '</b> · ' + esc(bkWhenText()) + '.<br>لو الموبايل ضاع أو التطبيق اتمسح، كل اللي عملته هيروح.'
+    : 'كل اللي سجلته محفوظ على الموبايل بس. أول نسخة بتأمّن كل شغل لحد دلوقتي.';
+  return '<div class="bk-nag">' +
+    '<h4>' + esc(title) + '</h4>' +
+    '<div class="bk-when">' + when + '</div>' +
+    '<div class="bk-row">' +
+      '<button class="btn sm" data-act="do-backup">اعمل نسخة الآن</button>' +
+      '<button class="btn sm ghost" data-act="bk-notify">' + (bkNotifyOn() ? 'التنبيه شغال' : 'شغّل التنبيه') + '</button>' +
+    '</div>' +
+    '<div class="bk-foot"><button class="bk-later" data-act="bk-later">بعدين</button></div>' +
+    '<div class="bk-hint">التنبيه بيظهر والتطبيق مفتوح. التطبيق وهو مقفول مش بيقدر ينبّه من غير إنترنت، فالتذكير بيستناك أول ما تفتح.</div>' +
+    '</div>';
+}
+
+/* سطر ثابت في الرئيسية: آخر نسخة إمتى */
+function bkLineHTML() {
+  var lb = state.meta.lastBackupAt;
+  var txt = lb
+    ? 'آخر نسخة احتياطية: <b>' + esc(bkAgeText()) + '</b> · ' + esc(bkWhenText())
+    : 'مفيش نسخة احتياطية لسه';
+  return '<div class="bk-line"><span>' + txt + '</span>' +
+    '<button class="bk-go" data-act="do-backup">نسخة</button></div>';
+}
+
+/* تنبيه حقيقي (نظام) — بيشتغل والتطبيق مفتوح بس */
+function bkMaybeNotify() {
+  try {
+    if (!bkOverdue()) return;
+    if (!bkNotifyOn()) return;
+    var k = KEY + '_nag';
+    var last = 0;
+    try { last = Number(localStorage.getItem(k) || 0); } catch (e) { last = 0; }
+    if (last && (Date.now() - last) < 20 * 3600000) return;
+    if (!navigator.serviceWorker || !navigator.serviceWorker.ready) return;
+    navigator.serviceWorker.ready.then(function (reg) {
+      if (!reg || typeof reg.showNotification !== 'function') return;
+      reg.showNotification('النسخة الاحتياطية اتأخرت', {
+        body: (state.meta.lastBackupAt ? 'آخر نسخة ' + bkAgeText() : 'لسه ما عملتش نسخة') +
+          ' — افتح التطبيق واضغط «اعمل نسخة الآن»',
+        tag: 'alsamir-backup', icon: 'icon-192.png', badge: 'icon-192.png', dir: 'rtl', lang: 'ar'
+      });
+      try { localStorage.setItem(k, String(Date.now())); } catch (e) {}
+    }).catch(function () {});
+  } catch (e) {}
+}
+
+function bkAskNotify() {
+  try {
+    if (!('Notification' in window)) { toast('المتصفح ده مش بيدعم التنبيهات — التذكير هيظهر جوه التطبيق'); return; }
+    if (Notification.permission === 'denied') { toast('التنبيهات مرفوضة من إعدادات المتصفح'); return; }
+    if (Notification.permission === 'granted') { toast('التنبيه شغال'); bkMaybeNotify(); return; }
+    Notification.requestPermission().then(function (p) {
+      if (p === 'granted') { toast('تمام — هنبهك لو النسخة اتأخرت'); bkMaybeNotify(); }
+      else toast('مفيش تنبيهات — التذكير هيظهر جوه التطبيق أول ما تفتح');
+      render();
+    }).catch(function () { toast('مش عارف أطلب إذن التنبيه'); });
+  } catch (e) {}
+}
+
+function bkBoot() {
+  setTimeout(bkMaybeNotify, 1500);
+  try {
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') setTimeout(bkMaybeNotify, 800);
+    });
+  } catch (e) {}
+}
+
 /* ---------- المخزن: الشاشات ---------- */
 var UNITS = ['كيلو', 'متر', 'متر مربع', 'لتر', 'قطعة', 'لفة', 'شيت', 'كرتون', 'رزمة', 'طن', 'عبوة'];
 var MAT_GROUPS = ['ورق', 'أحبار', 'سلوفان', 'بصمة', 'مواد تعبئة', 'مستلزمات أخرى'];
@@ -2374,7 +2495,8 @@ function pdfColor(c) { return pdfNum(c[0]) + ' ' + pdfNum(c[1]) + ' ' + pdfNum(c
 function pdfEscStr(s) { return String(s).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)'); }
 
 function Pdf() {
-  this.W = 595.28; this.H = 841.89;
+  /* صفحة بشكل الموبايل (9:16) مش A4: عشان تتعرض على قد عرض الشاشة من غير زووم */
+  this.W = 360; this.H = 640;
   this.pages = []; this.cur = null;
   this.images = [];
   this.used = { ar: {}, la: {} };
@@ -2383,7 +2505,7 @@ function Pdf() {
 Pdf.prototype.newPage = function () {
   this.cur = [];
   this.pages.push(this.cur);
-  this.y = this.H - 36;
+  this.y = this.H - 16;
 };
 Pdf.prototype.op = function (s) { this.cur.push(s); };
 Pdf.prototype.rect = function (x, y, w, h, fill, stroke, lw) {
@@ -2407,11 +2529,14 @@ Pdf.prototype.text = function (x, y, size, str, opt) {
   else if (opt.align === 'center') startX = x - sh.width / 2;
   var color = opt.color || [0.06, 0.06, 0.06];
   var rotate = opt.rotate || 0;
-  var bold = !!opt.bold;
-  var passes = bold ? 2 : 1;
+  /* bold: طبعتين متزحزحتين | thick: تسمين خفيف للنص العادي */
+  var bold = !!opt.bold, thick = !!opt.thick;
+  var passes = bold ? 2 : (thick ? 2 : 1);
+  var dx = bold ? size * 0.028 : size * 0.014;
+  var dy = bold ? size * 0.016 : size * 0.008;
   for (var p = 0; p < passes; p++) {
-    var cx = startX + (p ? 0.28 : 0);
-    var cy = y + (p ? 0.16 : 0);
+    var cx = startX + (p ? dx : 0);
+    var cy = y + (p ? dy : 0);
     this.op('BT');
     this.op(pdfColor(color) + ' rg');
     var i = 0;
@@ -2579,11 +2704,23 @@ Pdf.prototype.toBytes = function () {
   return out;
 };
 
-/* ================= PDF: تصميم المستندات ================= */
+/* ================= PDF: تصميم المستندات (مقاس موبايل) =================
+   الصفحة 360×640 نقطة (نسبة 9:16 زي شاشة الموبايل) عشان المستند يتعرض
+   على قد عرض الشاشة من غير زووم، والخطوط كبيرة وتقيلة تناسب القراءة دي. */
 var PDF_C = {
   primary: [0.059, 0.357, 0.290], soft: [0.914, 0.941, 0.929], dark: [0.071, 0.227, 0.192],
   ink: [0.063, 0.125, 0.110], muted: [0.408, 0.475, 0.435], line: [0.859, 0.898, 0.882],
   red: [0.702, 0.208, 0.173], gold: [0.545, 0.416, 0.098], white: [1, 1, 1], gray: [0.545, 0.545, 0.545]
+};
+
+/* مقاسات الخطوط بالنقاط على صفحة عرضها 360 */
+var PDF_T = {
+  co: 14, act: 9.5, contact: 9,
+  title: 12.5, meta: 9.5, source: 9, warn: 9.5,
+  plabel: 8.5, pname: 12, pcontact: 9,
+  k2: 8.5, v2: 13, sub2: 9,
+  th: 9, td: 10.5, tot: 11, totLast: 12,
+  words: 9.5, note: 9.5, sign: 9, foot: 8.5, page: 8
 };
 
 function pdfLoadLogo() {
@@ -2624,6 +2761,29 @@ function pdfCompany() {
   };
 }
 
+/* أعمدة المستند: البيان + (كمية × سعر) + الإجمالي — عمودين أرقام بس عشان الخط يفضل كبير */
+var PDF_COLS_DOC = [
+  { label: 'البيان', w: 0, wrap: true },
+  { label: 'الكمية × السعر', w: 96 },
+  { label: 'الإجمالي', w: 86 }
+];
+var PDF_COLS_VOU = [
+  { label: 'البيان', w: 0, wrap: true },
+  { label: 'المبلغ', w: 104 }
+];
+var PDF_COLS_STMT = [
+  { label: 'البيان', w: 0, wrap: true },
+  { label: 'عليه', w: 56 },
+  { label: 'له', w: 52 },
+  { label: 'الرصيد', w: 64 }
+];
+var PDF_COLS_CARD = [
+  { label: 'البيان', w: 0, wrap: true },
+  { label: 'وارد', w: 54 },
+  { label: 'منصرف', w: 56 },
+  { label: 'الرصيد', w: 62 }
+];
+
 function pdfDocModel(d) {
   var isInv = d.kind === 'invoice';
   var p = party(d.partyId) || {};
@@ -2631,7 +2791,7 @@ function pdfDocModel(d) {
   var sub = docSub(d), disc = num(d.discount), total = docTotal(d), paid = docPaid(d), due = docDue(d);
   var rows = lines.map(function (l, i) {
     var mat = l.materialId ? materialById(l.materialId) : null;
-    return [String(i + 1), (l.desc || '') + (mat ? ' · ' + mat.code : ''), fmtQty(l.qty), fmtN(l.price), fmtN(num(l.qty) * num(l.price))];
+    return [(l.desc || '') + (mat ? ' · ' + mat.code : ''), fmtQty(l.qty) + ' × ' + fmtN(l.price), fmtN(num(l.qty) * num(l.price))];
   });
   var totals = [['الإجمالي', fmtN(sub)]];
   if (disc) totals.push(['الخصم', fmtN(disc)]);
@@ -2646,7 +2806,7 @@ function pdfDocModel(d) {
     partyLabel: isInv ? 'العميل' : 'المورد',
     party: { name: p.name || '—', phone: p.phone || '', address: p.address || '' },
     box2: { k: 'إجمالي المستند', v: money(total), sub: 'المدفوع: ' + fmtN(paid) + '   ·   المتبقي: ' + fmtN(due) },
-    cols: [{ label: '#', w: 22 }, { label: 'البيان', w: 0 }, { label: 'الكمية', w: 50 }, { label: 'السعر', w: 66 }, { label: 'الإجمالي', w: 78 }],
+    cols: PDF_COLS_DOC,
     rows: rows,
     totals: totals,
     words: tafqitAmount(total),
@@ -2665,7 +2825,7 @@ function pdfProformaModel(p) {
   var sub = docSub(p), disc = num(p.discount), total = docTotal(p), dep = proformaDeposits(p), due = r2(total - dep);
   var rows = lines.map(function (l, i) {
     var mat = l.materialId ? materialById(l.materialId) : null;
-    return [String(i + 1), (l.desc || '') + (mat ? ' · ' + mat.code : ''), fmtQty(l.qty), fmtN(l.price), fmtN(num(l.qty) * num(l.price))];
+    return [(l.desc || '') + (mat ? ' · ' + mat.code : ''), fmtQty(l.qty) + ' × ' + fmtN(l.price), fmtN(num(l.qty) * num(l.price))];
   });
   var totals = [['الإجمالي', fmtN(sub)]];
   if (disc) totals.push(['الخصم', fmtN(disc)]);
@@ -2680,7 +2840,7 @@ function pdfProformaModel(p) {
     partyLabel: 'العميل',
     party: { name: pr.name || '—', phone: pr.phone || '', address: pr.address || '' },
     box2: { k: 'إجمالي أمر التشغيل', v: money(total), sub: 'العربون: ' + fmtN(dep) + '   ·   المتبقي عند التسليم: ' + fmtN(due) },
-    cols: [{ label: '#', w: 22 }, { label: 'البيان', w: 0 }, { label: 'الكمية', w: 50 }, { label: 'السعر', w: 66 }, { label: 'الإجمالي', w: 78 }],
+    cols: PDF_COLS_DOC,
     rows: rows,
     totals: totals,
     words: tafqitAmount(total),
@@ -2703,7 +2863,7 @@ function pdfVoucherModel(v) {
     partyLabel: isIn ? 'استلمنا من' : 'صرفنا إلى',
     party: { name: p.name || '—', phone: p.phone || '', address: p.address || '' },
     box2: { k: 'المبلغ', v: money(v.amount), sub: 'طريقة الدفع: ' + (v.method || 'نقدي') },
-    cols: [{ label: 'البيان', w: 0 }, { label: 'المبلغ', w: 110 }],
+    cols: PDF_COLS_VOU,
     rows: [[v.note || (isIn ? 'مبلغ مقبوض' : 'مبلغ مصروف'), fmtN(v.amount)]],
     totals: [['المبلغ', fmtN(v.amount)]],
     words: tafqitAmount(v.amount),
@@ -2721,8 +2881,10 @@ function pdfStatementModel(pid) {
   if (!p) return null;
   var isC = p.kind === 'customer';
   var ents = ledger(pid), bal = partyBalance(pid);
+  var debit = 0, credit = 0;
+  ents.forEach(function (e) { if (e.delta > 0) debit += e.delta; else credit += -e.delta; });
   var rows = ents.map(function (e) {
-    return [fmtDate(e.date), e.label + (e.sub ? ' - ' + e.sub : ''),
+    return [fmtDate(e.date) + ' · ' + e.label + (e.sub ? ' - ' + e.sub : ''),
       e.delta > 0 ? fmtN(e.delta) : '', e.delta < 0 ? fmtN(-e.delta) : '', fmtN(e.balance)];
   });
   return {
@@ -2735,9 +2897,9 @@ function pdfStatementModel(pid) {
       k: 'الرصيد الحالي', v: money(Math.abs(bal)),
       sub: bal > 0 ? (isC ? 'مطلوب منه' : 'مطلوب له') : bal < 0 ? (isC ? 'له عندنا' : 'علينا له') : 'الحساب مظبوط'
     },
-    cols: [{ label: 'التاريخ', w: 66 }, { label: 'البيان', w: 0 }, { label: 'عليه', w: 58 }, { label: 'له', w: 58 }, { label: 'الرصيد', w: 68 }],
-    rows: rows.length ? rows : [['', 'مفيش حركات', '', '', '']],
-    totals: [['الرصيد', fmtN(Math.abs(bal))]],
+    cols: PDF_COLS_STMT,
+    rows: rows.length ? rows : [['مفيش حركات', '', '', '']],
+    totals: [['إجمالي المستحق', fmtN(r2(debit))], ['إجمالي المدفوع', fmtN(r2(credit))], ['الرصيد الختامي', fmtN(Math.abs(bal))]],
     words: tafqitAmount(Math.abs(bal)),
     note: '',
     signs: ['توقيع العميل', 'توقيع المسؤول'],
@@ -2753,7 +2915,8 @@ function pdfCardModel(mid) {
   if (!m) return null;
   var ents = matLedger(mid), q = stockOf(m);
   var rows = ents.map(function (e) {
-    return [fmtDate(e.date), e.label + (e.sub ? ' - ' + e.sub : ''), e.inQ ? fmtQty(e.inQ) : '', e.outQ ? fmtQty(e.outQ) : '', fmtQty(e.balance)];
+    return [fmtDate(e.date) + ' · ' + e.label + (e.sub ? ' - ' + e.sub : ''),
+      e.inQ ? fmtQty(e.inQ) : '', e.outQ ? fmtQty(e.outQ) : '', fmtQty(e.balance)];
   });
   var tIn = ents.reduce(function (s, e) { return s + e.inQ; }, 0);
   var tOut = ents.reduce(function (s, e) { return s + e.outQ; }, 0);
@@ -2765,8 +2928,8 @@ function pdfCardModel(mid) {
     noPhoneLabel: true,
     party: { name: m.name, phone: (m.group || '') + (m.unit ? ' · ' + m.unit : ''), address: m.note || '' },
     box2: { k: 'الرصيد الحالي', v: fmtQty(q) + ' ' + (m.unit || ''), sub: 'سعر الوحدة: ' + fmtN(m.cost) + '   ·   القيمة: ' + fmtN(matValue(m)) },
-    cols: [{ label: 'التاريخ', w: 66 }, { label: 'البيان', w: 0 }, { label: 'وارد', w: 54 }, { label: 'منصرف', w: 54 }, { label: 'الرصيد', w: 62 }],
-    rows: rows.length ? rows : [['', 'مفيش حركات', '', '', '']],
+    cols: PDF_COLS_CARD,
+    rows: rows.length ? rows : [['مفيش حركات', '', '', '']],
     totals: [['إجمالي الوارد', fmtQty(tIn)], ['إجمالي المنصرف', fmtQty(tOut)], ['الرصيد', fmtQty(q)]],
     words: '',
     note: '',
@@ -2780,35 +2943,46 @@ function pdfCardModel(mid) {
 
 /* ---------- رسم الصفحات ---------- */
 function pdfRender(pdf, m) {
-  var W = pdf.W, H = pdf.H, M = 36;
+  var W = pdf.W, H = pdf.H;
+  var M = 18, TOP = 16, FOOT = 40;
   var left = M, right = W - M, usable = right - left;
-  var cols = m.cols.slice();
-  var fixed = cols.reduce(function (s, c) { return s + c.w; }, 0);
-  var flex = cols.filter(function (c) { return !c.w; });
-  if (flex.length) flex[0].w = usable - fixed;
+  var T = PDF_T;
+  var cols = m.cols.map(function (c) { return { label: c.label, w: c.w || 0, wrap: !!c.wrap }; });
+  var fixed = 0;
+  cols.forEach(function (c) { fixed += c.w; });
+  var flexes = cols.filter(function (c) { return !c.w; }).length || 1;
+  cols.forEach(function (c) { if (!c.w) c.w = (usable - fixed) / flexes; });
   var pageNo = 0;
 
   function pageHead(first) {
     pageNo++;
     if (!first) pdf.newPage();
-    var y = H - M;
+    var y = H - TOP;
     if (first) {
-      var logoSize = 56;
+      var logoSize = 46;
       if (m.logo) pdf.image('Im1', right - logoSize, y - logoSize, logoSize, logoSize);
-      var tx = right - logoSize - 12;
-      pdf.text(tx, y - 16, 15, m.company.name, { align: 'right', bold: true, color: PDF_C.primary });
-      if (m.company.activity) pdf.text(tx, y - 30, 9, m.company.activity, { align: 'right', color: PDF_C.muted });
-      var info = [];
-      if (m.company.phone) info.push('ت: ' + m.company.phone);
-      if (m.company.address) info.push(m.company.address);
-      if (info.length) pdf.text(tx, y - 42, 8.5, info.join('   ·   '), { align: 'right', color: PDF_C.muted });
-      y -= logoSize + 10;
-      pdf.line(left, y, right, y, 1.6, PDF_C.primary);
-      y -= 16;
+      var tx = right - logoSize - 10;
+      pdf.text(tx, y - 15, T.co, m.company.name, { align: 'right', bold: true, color: PDF_C.primary });
+      if (m.company.activity) pdf.text(tx, y - 27, T.act, m.company.activity, { align: 'right', color: PDF_C.muted });
+      var hy = y - 38;
+      if (m.company.phone) {
+        pdf.text(tx, hy, T.contact, 'ت: ' + m.company.phone, { align: 'right', color: PDF_C.muted });
+        hy -= 11;
+      }
+      if (m.company.address) {
+        var al = pdfWrap(m.company.address, tx - left, T.contact);
+        for (var ii = 0; ii < Math.min(2, al.length); ii++) {
+          pdf.text(tx, hy - ii * 11, T.contact, al[ii], { align: 'right', color: PDF_C.muted });
+        }
+        hy -= 11 * Math.min(2, al.length);
+      }
+      y = Math.min(y - logoSize, hy) - 6;
+      pdf.line(left, y, right, y, 1.8, PDF_C.primary);
+      y -= 14;
     } else {
-      pdf.text(right, y - 14, 11, m.company.name, { align: 'right', bold: true, color: PDF_C.primary });
-      pdf.text(left, y - 14, 8.5, m.docTitle + (m.no ? ' #' + m.no : '') + ' — صفحة ' + pageNo, { align: 'left', color: PDF_C.muted });
-      y -= 24;
+      pdf.text(right, y - 12, T.title - 1, m.company.name, { align: 'right', bold: true, color: PDF_C.primary });
+      pdf.text(left, y - 12, T.contact, m.docTitle + (m.no ? ' #' + m.no : '') + ' — صفحة ' + pageNo, { align: 'left', color: PDF_C.muted });
+      y -= 20;
       pdf.line(left, y, right, y, 1, PDF_C.line);
       y -= 14;
     }
@@ -2818,37 +2992,51 @@ function pdfRender(pdf, m) {
   var y = pageHead(true);
 
   /* شريط العنوان */
-  pdf.rect(left, y - 22, usable, 22, PDF_C.soft);
-  pdf.text(right - 8, y - 15, 11, m.docTitle, { align: 'right', bold: true, color: PDF_C.dark });
-  var metaTxt = (m.no !== '' && m.no != null ? 'رقم: ' + m.no + '   ' : '') + (m.date ? 'التاريخ: ' + m.date : '');
-  pdf.text(left + 8, y - 15, 9, metaTxt, { align: 'left', color: PDF_C.dark });
-  y -= 26;
+  var barH = 24;
+  pdf.rect(left, y - barH, usable, barH, PDF_C.soft);
+  pdf.text(right - 7, y - 16, T.title, m.docTitle, { align: 'right', bold: true, color: PDF_C.dark });
+  var metaTxt = (m.no !== '' && m.no != null ? 'رقم ' + m.no : '');
+  if (m.date) metaTxt += (metaTxt ? '   ·   ' : '') + m.date;
+  pdf.text(left + 7, y - 16, T.meta, metaTxt, { align: 'left', thick: true, color: PDF_C.dark });
+  y -= barH + 8;
 
   if (m.sourceLine) {
-    pdf.text(right - 2, y - 8, 8, m.sourceLine, { align: 'right', color: PDF_C.muted });
-    y -= 12;
+    pdf.text(right, y - 9, T.source, m.sourceLine, { align: 'right', color: PDF_C.muted });
+    y -= 14;
   }
   if (m.warning) {
-    pdf.rect(left, y - 18, usable, 16, [0.992, 0.914, 0.902], [0.965, 0.812, 0.792], 0.5);
-    pdf.text(right - 8, y - 13, 8.5, m.warning, { align: 'right', bold: true, color: [0.576, 0.165, 0.133] });
-    y -= 22;
+    var wl0 = pdfWrap(m.warning, usable - 16, T.warn);
+    var wbH = Math.max(20, wl0.length * 12 + 8);
+    pdf.rect(left, y - wbH, usable, wbH, [0.992, 0.914, 0.902], [0.965, 0.812, 0.792], 0.6);
+    for (var wl1 = 0; wl1 < wl0.length; wl1++) {
+      pdf.text(right - 8, y - 14 - wl1 * 12, T.warn, wl0[wl1], { align: 'right', bold: true, color: [0.576, 0.165, 0.133] });
+    }
+    y -= wbH + 8;
   }
 
-  /* صناديق الطرفين */
-  var boxH = 44;
-  var halfW = (usable - 10) / 2;
-  pdf.rect(right - halfW, y - boxH, halfW, boxH, null, PDF_C.line, 0.7);
-  pdf.text(right - 8, y - 12, 7.5, m.partyLabel, { align: 'right', color: PDF_C.muted });
-  pdf.text(right - 8, y - 24, 10.5, m.party.name, { align: 'right', bold: true, color: PDF_C.ink });
+  /* بيانات الطرف: عرض كامل عشان الاسم يبان كبير */
+  var pn = pdfWrap(m.party.name, usable - 16, T.pname);
+  if (pn.length > 2) pn = pn.slice(0, 2);
   var pline = [m.party.phone ? (m.noPhoneLabel ? m.party.phone : 'ت: ' + m.party.phone) : '', m.party.address || ''].filter(Boolean).join('  ·  ');
-  if (pline) pdf.text(right - 8, y - 36, 8, pline, { align: 'right', color: PDF_C.muted });
+  var pl = pline ? pdfWrap(pline, usable - 16, T.pcontact).slice(0, 2) : [];
+  var partyH = 12 + pn.length * 15 + (pl.length ? pl.length * 11 + 3 : 0) + 8;
+  pdf.rect(left, y - partyH, usable, partyH, null, PDF_C.line, 0.8);
+  pdf.text(right - 8, y - 12, T.plabel, m.partyLabel, { align: 'right', color: PDF_C.muted });
+  for (var pi = 0; pi < pn.length; pi++) {
+    pdf.text(right - 8, y - 26 - pi * 15, T.pname, pn[pi], { align: 'right', bold: true, color: PDF_C.ink });
+  }
+  for (var pj = 0; pj < pl.length; pj++) {
+    pdf.text(right - 8, y - 26 - pn.length * 15 - 2 + pj * 11, T.pcontact, pl[pj], { align: 'right', color: PDF_C.muted });
+  }
+  y -= partyH + 8;
 
-  var lx = left + halfW;
-  pdf.rect(left, y - boxH, halfW, boxH, null, PDF_C.line, 0.7);
-  pdf.text(lx - 8, y - 12, 7.5, m.box2.k, { align: 'right', color: PDF_C.muted });
-  pdf.text(lx - 8, y - 24, 11, m.box2.v, { align: 'right', bold: true, color: PDF_C.ink });
-  if (m.box2.sub) pdf.text(lx - 8, y - 36, 8, m.box2.sub, { align: 'right', color: PDF_C.muted });
-  y -= boxH + 14;
+  /* شريط الإجمالي */
+  var boxH = 44;
+  pdf.rect(left, y - boxH, usable, boxH, PDF_C.soft);
+  pdf.text(right - 8, y - 13, T.k2, m.box2.k, { align: 'right', color: PDF_C.muted });
+  pdf.text(right - 8, y - 29, T.v2, m.box2.v, { align: 'right', bold: true, color: PDF_C.dark });
+  if (m.box2.sub) pdf.text(right - 8, y - 40, T.sub2, m.box2.sub, { align: 'right', color: PDF_C.muted });
+  y -= boxH + 10;
 
   /* جدول */
   function colX(i) {
@@ -2856,81 +3044,85 @@ function pdfRender(pdf, m) {
     for (var k = 0; k < i; k++) x -= cols[k].w;
     return x;
   }
+  var headH = 19;
   function tableHead(yy) {
-    pdf.rect(left, yy - 17, usable, 17, PDF_C.primary);
+    pdf.rect(left, yy - headH, usable, headH, PDF_C.primary);
     for (var i = 0; i < cols.length; i++) {
       var x = colX(i);
-      var al = i === 1 ? 'right' : 'center';
-      pdf.text(x - cols[i].w / 2, yy - 12, 8, cols[i].label, { align: 'center', color: PDF_C.white, bold: true });
+      if (cols[i].wrap) pdf.text(x - 6, yy - 13, T.th, cols[i].label, { align: 'right', bold: true, color: PDF_C.white });
+      else pdf.text(x - cols[i].w / 2, yy - 13, T.th, cols[i].label, { align: 'center', bold: true, color: PDF_C.white });
     }
-    return yy - 17;
+    return yy - headH;
   }
   y = tableHead(y);
 
-  var rowPad = 4.5, lineH = 10.5, rowMin = 16;
+  var rowPad = 5, lineH = 12.5, rowMin = 21;
   for (var r = 0; r < m.rows.length; r++) {
     var row = m.rows[r];
-    var descLines = pdfWrap(String(row[1] == null ? '' : row[1]), cols[1].w - 12, 8.5);
+    var wrapIdx = -1;
+    for (var wi = 0; wi < cols.length; wi++) if (cols[wi].wrap) wrapIdx = wi;
+    var descLines = wrapIdx >= 0 ? pdfWrap(String(row[wrapIdx] == null ? '' : row[wrapIdx]), cols[wrapIdx].w - 12, T.td) : [''];
     var rowH = Math.max(rowMin, descLines.length * lineH + rowPad * 2 - 2);
-    if (y - rowH < 96) {
+    if (y - rowH < FOOT + 18) {
       y = pageHead(false);
       y = tableHead(y);
     }
     if (r % 2 === 1) pdf.rect(left, y - rowH, usable, rowH, [0.973, 0.980, 0.976]);
     for (var ci = 0; ci < cols.length; ci++) {
       var cx = colX(ci);
-      if (ci === 1) {
+      if (cols[ci].wrap) {
         for (var dl = 0; dl < descLines.length; dl++) {
-          pdf.text(cx - 6, y - rowPad - 8 - dl * lineH, 8.5, descLines[dl], { align: 'right', color: PDF_C.ink });
+          pdf.text(cx - 6, y - rowPad - 9 - dl * lineH, T.td, descLines[dl], { align: 'right', thick: true, color: PDF_C.ink });
         }
       } else {
         var txt = String(row[ci] == null ? '' : row[ci]);
-        var align = ci === 0 ? 'center' : 'right';
-        pdf.text(cx - (align === 'center' ? cols[ci].w / 2 : 6), y - rowPad - 8, 8.5, txt, { align: align, color: PDF_C.ink });
+        pdf.text(cx - cols[ci].w / 2, y - rowH / 2 - 3.5, T.td, txt, { align: 'center', thick: true, color: PDF_C.ink });
       }
     }
     pdf.line(left, y - rowH, right, y - rowH, 0.4, PDF_C.line);
     y -= rowH;
   }
 
-  /* الإجماليات */
-  var tw = 210;
-  var ty = y - 12;
-  if (ty - (m.totals.length * 14) < 96) { y = pageHead(false); ty = y - 12; }
+  /* الإجماليات: عرض كامل */
+  var ty = y - 10;
+  var totH = 17;
+  if (ty - (m.totals.length * totH) < FOOT + 10) { y = pageHead(false); ty = y - 10; }
   for (var t = 0; t < m.totals.length; t++) {
     var isLast = t === m.totals.length - 1;
-    var rh = 14;
-    pdf.rect(left, ty - rh, tw, rh, isLast ? PDF_C.soft : null, PDF_C.line, 0.4);
-    pdf.text(left + tw - 6, ty - 10, isLast ? 9 : 8.5, m.totals[t][0], { align: 'right', bold: isLast, color: isLast ? PDF_C.dark : PDF_C.muted });
-    pdf.text(left + 74, ty - 10, isLast ? 9 : 8.5, m.totals[t][1], { align: 'right', bold: isLast, color: PDF_C.ink });
-    ty -= rh;
+    pdf.rect(left, ty - totH, usable, totH, isLast ? PDF_C.soft : null, PDF_C.line, 0.4);
+    pdf.text(right - 7, ty - 12, isLast ? T.totLast : T.tot, m.totals[t][0], { align: 'right', bold: isLast, color: isLast ? PDF_C.dark : PDF_C.muted });
+    pdf.text(left + 8, ty - 12, isLast ? T.totLast : T.tot, m.totals[t][1], { align: 'left', bold: isLast, color: PDF_C.ink });
+    ty -= totH;
   }
-  y = ty - 10;
+  y = ty - 8;
 
   if (m.words) {
-    if (y - 26 < 96) { y = pageHead(false); }
-    pdf.rect(left, y - 22, usable, 20, [0.973, 0.980, 0.976], PDF_C.line, 0.4);
-    var wl = pdfWrap(m.words, usable - 16, 8.5);
-    pdf.text(right - 8, y - 14, 8.5, wl[0], { align: 'right', color: PDF_C.ink });
-    y -= 26;
+    var wl = pdfWrap(m.words, usable - 16, T.words);
+    var wbH2 = wl.length * 12 + 10;
+    if (y - wbH2 < FOOT + 10) { y = pageHead(false); }
+    pdf.rect(left, y - wbH2, usable, wbH2, [0.973, 0.980, 0.976], PDF_C.line, 0.4);
+    for (var wj = 0; wj < wl.length; wj++) {
+      pdf.text(right - 8, y - 14 - wj * 12, T.words, wl[wj], { align: 'right', thick: true, color: PDF_C.ink });
+    }
+    y -= wbH2 + 8;
   }
   if (m.note) {
-    if (y - 20 < 96) { y = pageHead(false); }
-    var nl = pdfWrap('ملاحظات: ' + m.note, usable, 8.5);
+    var nl = pdfWrap('ملاحظات: ' + m.note, usable, T.note);
+    if (y - nl.length * 13 < FOOT + 10) { y = pageHead(false); }
     for (var ni = 0; ni < nl.length; ni++) {
-      pdf.text(right, y - 8, 8.5, nl[ni], { align: 'right', color: PDF_C.muted });
-      y -= 11;
+      pdf.text(right, y - 9, T.note, nl[ni], { align: 'right', color: PDF_C.muted });
+      y -= 13;
     }
     y -= 4;
   }
   if (m.signs && m.signs.length) {
-    if (y - 46 < 70) { y = pageHead(false); }
-    var sw = (usable - 60) / 2;
-    pdf.line(right - sw, y - 30, right, y - 30, 0.6, [0.6, 0.6, 0.6]);
-    pdf.text(right - sw / 2, y - 42, 8.5, m.signs[0], { align: 'center', color: PDF_C.muted });
-    pdf.line(left, y - 30, left + sw, y - 30, 0.6, [0.6, 0.6, 0.6]);
-    pdf.text(left + sw / 2, y - 42, 8.5, m.signs[1], { align: 'center', color: PDF_C.muted });
-    y -= 50;
+    if (y - 46 < FOOT + 6) { y = pageHead(false); }
+    var sw = (usable - 30) / 2;
+    pdf.line(right - sw, y - 28, right, y - 28, 0.6, [0.6, 0.6, 0.6]);
+    pdf.text(right - sw / 2, y - 40, T.sign, m.signs[0], { align: 'center', color: PDF_C.muted });
+    pdf.line(left, y - 28, left + sw, y - 28, 0.6, [0.6, 0.6, 0.6]);
+    pdf.text(left + sw / 2, y - 40, T.sign, m.signs[1], { align: 'center', color: PDF_C.muted });
+    y -= 46;
   }
 
   /* العلامة المائية */
@@ -2938,7 +3130,7 @@ function pdfRender(pdf, m) {
     for (var wp = 0; wp < pdf.pages.length; wp++) {
       var saved = pdf.cur, ops = [];
       pdf.cur = ops;
-      pdf.text(W / 2, H * 0.55, 100, m.watermark, { align: 'center', color: [0.957, 0.867, 0.855], rotate: -0.52 });
+      pdf.text(W / 2, H * 0.54, 62, m.watermark, { align: 'center', color: [0.957, 0.867, 0.855], rotate: -0.52 });
       pdf.cur = saved;
       pdf.pages[wp] = ops.concat(pdf.pages[wp]);
     }
@@ -2949,10 +3141,10 @@ function pdfRender(pdf, m) {
   for (var fp = 0; fp < totalPages; fp++) {
     var saved2 = pdf.cur;
     pdf.cur = pdf.pages[fp];
-    pdf.line(left, 46, right, 46, 0.5, PDF_C.line);
-    if (m.company.footer) pdf.text(W / 2, 34, 8, m.company.footer, { align: 'center', color: PDF_C.muted });
-    if (totalPages > 1) pdf.text(left, 22, 7.5, 'صفحة ' + (fp + 1) + ' من ' + totalPages, { align: 'left', color: PDF_C.gray });
-    pdf.text(right, 22, 7.5, m.company.name + ' · ' + m.docTitle + (m.no ? ' #' + m.no : ''), { align: 'right', color: PDF_C.gray });
+    pdf.line(left, FOOT - 2, right, FOOT - 2, 0.5, PDF_C.line);
+    if (m.company.footer) pdf.text(W / 2, FOOT - 14, T.foot, m.company.footer, { align: 'center', color: PDF_C.muted });
+    pdf.text(right, 10, T.page, m.company.name + ' · ' + m.docTitle + (m.no ? ' #' + m.no : ''), { align: 'right', color: PDF_C.gray });
+    if (totalPages > 1) pdf.text(left, 10, T.page, 'صفحة ' + (fp + 1) + ' من ' + totalPages, { align: 'left', color: PDF_C.gray });
     pdf.cur = saved2;
   }
 }
@@ -3148,6 +3340,8 @@ function handleAct(act, ds) {
     case 'reports': sheetReports(); break;
     case 'settings': pendingLogo = undefined; sheetSettings(); break;
     case 'backup': sheetBackup(); break;
+    case 'bk-notify': bkAskNotify(); break;
+    case 'bk-later': ui.bkHidden = true; render(); break;
     case 'install': sheetInstall(); break;
     case 'about': sheetAbout(); break;
     case 'do-backup': doBackup(); break;
@@ -3752,6 +3946,7 @@ function bind() {
 load();
 render();
 bind();
+bkBoot();
 if (!storeOk) {
   setTimeout(function () { toast('المتصفح مش بيحفظ في المكان ده - اعمل باك أب'); }, 500);
 }
@@ -3773,7 +3968,9 @@ window.__alsamirSupplies = {
   proformaById: proformaById, openSheet: openSheet, closeSheet: closeSheet,
   mergeState: mergeState, emptyState: emptyState, updateMvTotals: updateMvTotals,
   pdfMake: pdfMake, pdfShare: pdfShare, pdfFileName: pdfFileName, pdfBuildModel: pdfBuildModel,
-  pdfShape: pdfShape, pdfTextWidth: pdfTextWidth, Pdf: Pdf, pdfRender: pdfRender, pdfSafeName: pdfSafeName
+  pdfShape: pdfShape, pdfTextWidth: pdfTextWidth, Pdf: Pdf, pdfRender: pdfRender, pdfSafeName: pdfSafeName,
+  bkOverdue: bkOverdue, bkAgeText: bkAgeText, bkWhenText: bkWhenText, bkHomeHTML: bkHomeHTML,
+  bkLineHTML: bkLineHTML, bkAskNotify: bkAskNotify, bkMaybeNotify: bkMaybeNotify, bkNotifyOn: bkNotifyOn
 };
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   try { navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {}
