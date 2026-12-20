@@ -312,6 +312,17 @@ h1,h2,h3,h4{margin:0; font-weight:700}
   @page{size:A4; margin:12mm}
   .doc tr, .doc .d-sign{page-break-inside:avoid}
 }
+
+/* --- بنود متعددة + اقتراحات (21-12-2026) --- */
+#sugBox{position:fixed; z-index:90; background:#fff; border:1px solid var(--line); border-radius:12px; box-shadow:0 10px 26px rgba(10,26,22,.20); overflow:hidden; display:none; max-height:46vh; overflow-y:auto}
+#sugBox.on{display:block}
+#sugBox .sg{display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px 13px; font-size:14px; cursor:pointer; border-bottom:1px solid #eef2f1}
+#sugBox .sg:last-child{border-bottom:0}
+#sugBox .sg.act, #sugBox .sg:active{background:#eef6f2}
+#sugBox .sg .p{color:var(--muted); font-size:12.5px; white-space:nowrap}
+.line-add-big{width:100%; margin:2px 0 10px; height:46px; border:1.5px dashed #b9cdc4; background:#f7fbf9; color:var(--primary); font-weight:800; font-size:14.5px; border-radius:12px; cursor:pointer}
+.line-add-big:active{background:#eaf4ef}
+.line-note{font-size:11.5px; color:var(--muted); font-weight:700}
 </style>
 </head>
 <body>
@@ -1015,7 +1026,7 @@ function openSheet(title, body, foot) {
   $('#sheetWrap').classList.add('open');
   var b = $('#sheet .sheet-body'); if (b) b.scrollTop = 0;
 }
-function closeSheet() { $('#sheetWrap').classList.remove('open'); $('#sheet').innerHTML = ''; }
+function closeSheet() { if (typeof sugHide === 'function') sugHide(); $('#sheetWrap').classList.remove('open'); $('#sheet').innerHTML = ''; }
 var toastT = null;
 function toast(msg) {
   var t = $('#toast'); t.textContent = msg; t.classList.add('on');
@@ -1068,7 +1079,7 @@ function lineRowHTML(l, i) {
       '<button class="mtag-x" data-act="line-mat-clear" data-i="' + i + '" title="فك الربط">✕</button></div>'
     : '<div class="lmat"><button class="mtag-add" data-act="line-mat-pick" data-i="' + i + '">+ ربط بخامة من المخزن</button></div>';
   return '<div class="line" data-row="' + i + '">' +
-    '<input class="input" data-li="' + i + '" data-lf="desc" list="itemsList" placeholder="البيان" value="' + esc(l.desc) + '">' +
+    '<input class="input" data-li="' + i + '" data-lf="desc" placeholder="البيان" autocomplete="off" value="' + esc(l.desc) + '">' +
     '<input class="input tnum" data-li="' + i + '" data-lf="qty" inputmode="decimal" placeholder="كمية" value="' + esc(l.qty) + '">' +
     '<input class="input tnum" data-li="' + i + '" data-lf="price" inputmode="decimal" placeholder="السعر" value="' + esc(l.price) + '">' +
     '<button class="line-del" data-act="line-del" data-i="' + i + '">✕</button>' +
@@ -1090,9 +1101,7 @@ function docFormBody() {
   var opts = '<option value="">— اختر ' + (wantCust ? 'العميل' : 'المورد') + ' —</option>' + parties.map(function (p) {
     return '<option value="' + p.id + '"' + (draft.partyId === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>';
   }).join('');
-  var dl = '<datalist id="itemsList">' + state.items.map(function (it) {
-    return '<option value="' + esc(it.name) + '" data-price="' + num(it.price) + '"></option>';
-  }).join('') + '</datalist>';
+  var dl = '';
 
   var paidLbl = isPro ? 'العربون المدفوع' : 'مدفوع الآن';
   var dueLbl = isPro ? 'المتبقي عند التسليم' : (draft.editing ? 'المتبقي' : 'المتبقي بعد المدفوع');
@@ -1110,8 +1119,9 @@ function docFormBody() {
     '</div>' +
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
       '<label style="font-size:12.5px;font-weight:700;color:#68796f">البنود</label>' +
-      '<button class="link" data-act="line-add">+ سطر جديد</button></div>' +
-    '<div class="lines" id="linesBox">' + linesHTML() + '</div>' + dl +
+      '<span class="line-note">كل بند في سطر لوحده</span></div>' +
+    '<div class="lines" id="linesBox">' + linesHTML() + '</div>' +
+    '<button class="line-add-big" data-act="line-add">+ إضافة بند تاني</button>' + dl +
     '<div class="two">' +
       '<div class="field"><label>خصم</label><input class="input tnum" id="dDiscount" inputmode="decimal" value="' + esc(draft.discount) + '" placeholder="0"></div>' +
       (draft.editing ? '' : '<div class="field"><label>' + paidLbl + '</label><input class="input tnum" id="dPaid" inputmode="decimal" value="' + esc(draft.paid) + '" placeholder="0"></div>') +
@@ -1147,6 +1157,155 @@ function updateDocTotals() {
   var t = currentDraftTotals();
   if ($('#dTotal')) $('#dTotal').textContent = fmtN(t.total);
   if ($('#dDue')) $('#dDue').textContent = fmtN(t.due);
+}
+
+
+/* ---------- اقتراحات الكتابة + سطر جديد تلقائي (21-12-2026) ---------- */
+var sugState = { open: false, input: null, items: [], idx: -1 };
+var sugPickAt = 0;
+
+function sugNorm(s) {
+  return String(s || '')
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
+    .replace(/[\u0623\u0625\u0622\u0671]/g, '\u0627')
+    .replace(/\u0649/g, '\u064A')
+    .replace(/\u0629/g, '\u0647')
+    .replace(/\s+/g, ' ')
+    .trim().toLowerCase();
+}
+
+function sugVocab() {
+  var map = {}, out = [];
+  function add(name, price, ts) {
+    name = String(name || '').trim();
+    if (!name) return;
+    var k = sugNorm(name);
+    if (!k) return;
+    var e = map[k];
+    if (!e) { e = map[k] = { name: name, price: num(price), count: 0, last: String(ts || '') }; out.push(e); }
+    e.count++;
+    if (num(price) && String(ts || '') >= e.last) { e.price = num(price); e.last = String(ts || ''); }
+  }
+  var docs = (state.invoices || []).slice().sort(function (a, b) {
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  });
+  docs.forEach(function (d) {
+    (docLines(d) || []).forEach(function (l) { add(l.desc, num(l.price), d.createdAt); });
+  });
+  (state.items || []).forEach(function (it) { add(it.name, num(it.price), it.createdAt || ''); });
+  (state.materials || []).forEach(function (m) { add(m.name, 0, ''); });
+  out.sort(function (a, b) {
+    if (a.last !== b.last) return a.last < b.last ? 1 : -1;
+    return b.count - a.count;
+  });
+  return out;
+}
+
+function sugBox() {
+  var b = document.getElementById('sugBox');
+  if (!b) {
+    b = document.createElement('div');
+    b.id = 'sugBox';
+    b.setAttribute('role', 'listbox');
+    document.body.appendChild(b);
+    b.addEventListener('pointerdown', function (e) {
+      var el = e.target.closest ? e.target.closest('.sg') : null;
+      if (!el) return;
+      e.preventDefault();
+      sugPick(num(el.getAttribute('data-i')), true);
+    });
+    b.addEventListener('touchstart', function (e) {
+      var el = e.target.closest ? e.target.closest('.sg') : null;
+      if (!el) return;
+      e.preventDefault();
+      sugPick(num(el.getAttribute('data-i')), true);
+    }, { passive: false });
+  }
+  return b;
+}
+
+function sugPlace() {
+  var b = document.getElementById('sugBox');
+  if (!b || !sugState.input) return;
+  var r = sugState.input.getBoundingClientRect();
+  var w = Math.max(240, Math.min(r.width * 1.7, window.innerWidth - 20));
+  b.style.width = w + 'px';
+  b.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + 'px';
+  var h = b.offsetHeight || 44;
+  var room = window.innerHeight - r.bottom;
+  b.style.top = (room < h + 10 && r.top > h + 10) ? (r.top - h - 6) + 'px' : (r.bottom + 6) + 'px';
+}
+
+function sugShow(input) {
+  if (!draft || !input || !input.isConnected) return;
+  var q = sugNorm(input.value);
+  var all = sugVocab(), hits = [];
+  for (var i = 0; i < all.length && hits.length < 6; i++) {
+    if (!q || sugNorm(all[i].name).indexOf(q) >= 0) hits.push(all[i]);
+  }
+  if (!hits.length || (hits.length === 1 && sugNorm(hits[0].name) === q)) { sugHide(); return; }
+  var b = sugBox();
+  b.innerHTML = hits.map(function (e, i) {
+    return '<div class="sg" data-i="' + i + '"><span>' + esc(e.name) + '</span>' +
+      (num(e.price) ? '<span class="p">' + fmtN(e.price) + '</span>' : '') + '</div>';
+  }).join('');
+  sugState.open = true; sugState.input = input; sugState.items = hits; sugState.idx = -1;
+  b.classList.add('on');
+  sugPlace();
+}
+
+function sugHide() {
+  var b = document.getElementById('sugBox');
+  if (b) { b.classList.remove('on'); b.innerHTML = ''; }
+  sugState.open = false; sugState.input = null; sugState.items = []; sugState.idx = -1;
+}
+
+function sugMove(d) {
+  var b = document.getElementById('sugBox');
+  if (!b || !sugState.open || !sugState.items.length) return;
+  sugState.idx = (sugState.idx + d + sugState.items.length) % sugState.items.length;
+  var kids = b.querySelectorAll('.sg');
+  for (var i = 0; i < kids.length; i++) kids[i].classList.toggle('act', i === sugState.idx);
+}
+
+function sugPick(i, ptr) {
+  var e = sugState.items[i], inp = sugState.input;
+  if (!e || !inp || !draft) return;
+  var li = num(inp.getAttribute('data-li'));
+  inp.value = e.name;
+  if (draft.lines[li]) {
+    draft.lines[li].desc = e.name;
+    if (!num(draft.lines[li].price) && num(e.price)) draft.lines[li].price = e.price;
+  }
+  var row = inp.closest('.line');
+  if (row) {
+    var pi = row.querySelector('[data-lf="price"]');
+    if (pi && !num(pi.value) && num(e.price)) pi.value = String(e.price);
+    var tot = row.querySelector('.lt .tnum');
+    if (tot) tot.textContent = fmtN(num(draft.lines[li] ? draft.lines[li].qty : 0) * num(draft.lines[li] ? draft.lines[li].price : 0));
+  }
+  if (ptr) { sugPickAt = Date.now(); setTimeout(function () { sugPickAt = 0; }, 420); }
+  sugHide();
+  updateDocTotals();
+  var nq = document.querySelector('.line [data-lf="qty"][data-li="' + li + '"]');
+  if (nq) nq.focus();
+}
+
+function ensureTrailingRow() {
+  if (!draft || !Array.isArray(draft.lines)) return;
+  var last = draft.lines[draft.lines.length - 1];
+  if (!last) return;
+  if (String(last.desc || '').trim() || num(last.price)) {
+    draft.lines.push({ desc: '', qty: 1, price: '', materialId: '' });
+    var box = document.getElementById('linesBox');
+    if (box) box.insertAdjacentHTML('beforeend', lineRowHTML(draft.lines[draft.lines.length - 1], draft.lines.length - 1));
+  }
+}
+
+function focusLastLine() {
+  var rows = document.querySelectorAll('#linesBox [data-lf="desc"]');
+  var el = rows[rows.length - 1];
+  if (el) { try { el.scrollIntoView({ block: 'center' }); } catch (e) {} el.focus(); }
 }
 
 /* ---------- voucher form ---------- */
@@ -1210,7 +1369,7 @@ function sheetItem(id) {
       '<div class="field"><label>الوحدة</label><input class="input" id="iUnit" value="' + esc(it ? it.unit : '') + '" placeholder="قطعة / كيلو"></div>' +
       '<div class="field"><label>السعر</label><input class="input tnum" id="iPrice" inputmode="decimal" value="' + (it ? fmtN(it.price) : '') + '" placeholder="0.00"></div>' +
     '</div>' +
-    '<div class="hint">الأصناف بتظهر كاقتراحات وانت بتكتب البند في الفاتورة، وبتحط السعر لوحده.</div>' +
+    '<div class="hint">أي صنف تكتبه في الفاتورة أو أمر التوريد بيظهر بعد كده كاقتراح وانت بتكتب، وبينزل بسعره لوحده.</div>' +
     (it ? '<div style="margin-top:14px"><button class="btn sm danger block" data-act="del-item" data-id="' + it.id + '">حذف الصنف</button></div>' : '');
   openSheet((it ? 'تعديل ' : '') + 'صنف', body,
     '<button class="btn block" data-act="save-item" data-id="' + (it ? it.id : '') + '">حفظ</button>');
@@ -4143,7 +4302,7 @@ function handleAct(act, ds) {
     case 'edit-expense': sheetExpense(ds.id); break;
 
     case 'quick-party': draftPartyPick = true; sheetParty(null, ds.kind); break;
-    case 'line-add': draft.lines.push({ desc: '', qty: 1, price: '' }); $('#linesBox').innerHTML = linesHTML(); updateDocTotals(); break;
+    case 'line-add': if (sugState.open) sugHide(); draft.lines.push({ desc: '', qty: 1, price: '' }); $('#linesBox').innerHTML = linesHTML(); updateDocTotals(); focusLastLine(); break;
     case 'line-del':
       if (draft.lines.length <= 1) { draft.lines = [{ desc: '', qty: 1, price: '' }]; }
       else { draft.lines.splice(num(ds.i), 1); }
@@ -4777,7 +4936,44 @@ function readLogo(file, cb) {
 
 /* ---------- events ---------- */
 function bind() {
+  document.addEventListener('keydown', function (e) {
+    if (sugState.open) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); sugMove(1); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); sugMove(-1); return; }
+      if (e.key === 'Enter' && sugState.idx >= 0) { e.preventDefault(); sugPick(sugState.idx, false); return; }
+      if (e.key === 'Escape') { sugHide(); return; }
+    }
+    var t = e.target;
+    if (!t || !t.dataset || t.dataset.li === undefined || !draft) return;
+    if (e.key === 'Enter') {
+      var i = num(t.dataset.li), f = t.dataset.lf;
+      e.preventDefault();
+      if (f === 'desc') {
+        var q = document.querySelector('.line [data-lf="qty"][data-li="' + i + '"]'); if (q) q.focus();
+      } else if (f === 'qty') {
+        var pr = document.querySelector('.line [data-lf="price"][data-li="' + i + '"]'); if (pr) pr.focus();
+      } else {
+        ensureTrailingRow();
+        var nx = document.querySelector('.line [data-lf="desc"][data-li="' + (i + 1) + '"]');
+        if (nx) { try { nx.scrollIntoView({ block: 'center' }); } catch (e2) {} nx.focus(); }
+      }
+    }
+  });
+  document.addEventListener('focusin', function (e) {
+    var t = e.target;
+    if (t && t.dataset && t.dataset.li !== undefined && t.dataset.lf === 'desc' && draft) sugShow(t);
+  });
+  document.addEventListener('focusout', function (e) {
+    var t = e.target;
+    if (t && t.dataset && t.dataset.lf === 'desc') setTimeout(sugHide, 150);
+  });
+  window.addEventListener('scroll', function () { if (sugState.open) sugPlace(); }, true);
+  window.addEventListener('resize', function () { if (sugState.open) sugPlace(); });
   document.addEventListener('click', function (e) {
+    if (sugPickAt && Date.now() - sugPickAt < 420) { sugPickAt = 0; e.preventDefault(); e.stopPropagation(); return; }
+  }, true);
+  document.addEventListener('click', function (e) {
+    if (sugState.open && !(e.target.closest && (e.target.closest('#sugBox') || e.target.closest('.line')))) sugHide();
     var b = e.target.closest ? e.target.closest('[data-act]') : null;
     if (!b) return;
     var act = b.getAttribute('data-act');
@@ -4804,6 +5000,8 @@ function bind() {
         var tot = row.querySelector('.lt .tnum');
         if (tot) tot.textContent = fmtN(q * pr);
       }
+      if (f === 'desc') { sugShow(t); } else { sugHide(); }
+      ensureTrailingRow();
       updateDocTotals();
       return;
     }
