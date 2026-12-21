@@ -1,5 +1,5 @@
 /* ال سمير للتوريدات الفندقيه - service worker (offline shell) */
-var CACHE = 'alsamir-supplies-v5';
+var CACHE = 'alsamir-supplies-v6';
 var SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './maskable-512.png'];
 
 self.addEventListener('install', function (e) {
@@ -18,8 +18,10 @@ self.addEventListener('fetch', function (e) {
   var url = new URL(req.url);
   if (url.origin !== location.origin) return;
   if (req.mode === 'navigate') {
-    /* network first so a new deploy shows up, cache when offline */
-    e.respondWith(fetch(req).then(function (res) {
+    /* network first so a new deploy shows up, cache when offline.
+       21-12-2026: fetch بـ cache:'reload' عشان متصفح الموبايل مايجيبش صفحة قديمة
+       من الكاش بتاعه (GitHub Pages بيبعت max-age=600) بعد أي تحديث. */
+    e.respondWith(fetch(req, { cache: 'reload' }).then(function (res) {
       var copy = res.clone();
       caches.open(CACHE).then(function (c) { c.put('./index.html', copy); });
       return res;
