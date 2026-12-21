@@ -326,6 +326,21 @@ h1,h2,h3,h4{margin:0; font-weight:700}
 .line-add-big{width:100%; margin:2px 0 10px; height:46px; border:1.5px dashed #b9cdc4; background:#f7fbf9; color:var(--primary); font-weight:800; font-size:14.5px; border-radius:12px; cursor:pointer}
 .line-add-big:active{background:#eaf4ef}
 .line-note{font-size:11.5px; color:var(--muted); font-weight:700}
+
+/* ---------- أصناف العرض: قائمة معلَّمة (21-12-2026) ---------- */
+.qpick{margin-bottom:10px}
+.qpick .hint{margin-top:6px}
+.qrow{display:flex;align-items:center;gap:11px;padding:11px 2px;border-bottom:1px solid var(--line);cursor:pointer}
+.qrow:last-child{border-bottom:0}
+.qbox{width:26px;height:26px;border-radius:9px;border:2px solid #c3d2cc;background:#fff;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:800;color:#fff;flex:0 0 auto}
+.qrow.on .qbox{background:var(--primary);border-color:var(--primary)}
+.qrow:active{background:var(--soft)}
+.qmain{min-width:0;flex:1}
+.qmain .qt{font-size:14px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qmain .qs{font-size:11.5px;color:var(--muted);margin-top:2px}
+.qgroup{font-size:11.5px;font-weight:800;color:#68796f;background:var(--soft);border-radius:9px;padding:5px 9px;margin:12px 0 2px}
+.qgroup:first-child{margin-top:2px}
+.nosale{color:#b45309;font-weight:700}
 </style>
 </head>
 <body>
@@ -1075,11 +1090,185 @@ function newDraft(kind, id) {
   } else {
     draft = {
       id: '', kind: kind, no: (num(state.counters[kind]) + 1), date: todayStr(), partyId: '',
-      lines: [{ desc: '', qty: 1, price: '', unit: '', materialId: '' }], discount: '', note: '', paid: '', editing: false,
+      lines: kind === 'quote' ? quoteSeedLines() : [{ desc: '', qty: 1, price: '', unit: '', materialId: '', itemId: '' }],
+      discount: '', note: '', paid: '', editing: false,
       validUntil: kind === 'quote' ? qValidDefault() : '', warehouse: '', warehouseCode: ''
     };
   }
+  /* عرض السعر بيبدأ وكل أصنافه معلَّمة؛ لو البنود كتير بتظهر مقفولة عشان الفورم يفضل سريع */
+  draft.linesOpen = !draft.lines || draft.lines.length <= 12;
 }
+
+
+/* ================= أصناف العرض المعلَّمة (21-12-2026) =================
+   كل أصناف البرنامج (الأصناف والأسعار + المخزن) بتظهر في عرض السعر معلَّمة.
+   اللي يتشال عليه العلامة بيتشال من بنود العرض، فمش بيظهر في العرض ولا في الـPDF.
+   العلامة بتتحسب من البنود نفسها، فحالتها مطابقة دايمًا للي في العرض. */
+var lidSeq = 0;
+function quoteEnsureLids() {
+  if (!draft || !Array.isArray(draft.lines)) return;
+  draft.lines.forEach(function (l) { if (!l.lid) l.lid = 'ln' + (++lidSeq); });
+}
+function quoteCatEntries() {
+  var out = [];
+  (state.items || []).forEach(function (it) {
+    out.push({ key: 'i:' + it.id, src: 'item', ref: it.id, group: 'الأصناف والأسعار',
+      name: String(it.name || ''), code: '', unit: String(it.unit || ''), price: num(it.price) });
+  });
+  var mats = (state.materials || []).slice().sort(function (a, b) {
+    var ga = String(a.group || 'بدون قسم'), gb = String(b.group || 'بدون قسم');
+    if (ga !== gb) return ga.localeCompare(gb);
+    return String(a.code || '').localeCompare(String(b.code || ''));
+  });
+  mats.forEach(function (m) {
+    out.push({ key: 'm:' + m.id, src: 'mat', ref: m.id, group: 'المخزن · ' + String(m.group || 'بدون قسم'),
+      name: String(m.name || ''), code: String(m.code || ''), unit: String(m.unit || ''), price: num(m.cost) });
+  });
+  return out;
+}
+function quoteLineRef(l) {
+  if (!l) return '';
+  if (l.materialId) return 'm:' + l.materialId;
+  if (l.itemId) return 'i:' + l.itemId;
+  return '';
+}
+function quoteLineIndex(key) {
+  if (!draft || !Array.isArray(draft.lines) || !key) return -1;
+  for (var i = 0; i < draft.lines.length; i++) if (quoteLineRef(draft.lines[i]) === key) return i;
+  return -1;
+}
+function quoteSeedLine(e) {
+  return { desc: e.name, qty: 1, price: num(e.price) ? e.price : '', unit: e.unit || '',
+    materialId: e.src === 'mat' ? e.ref : '', itemId: e.src === 'item' ? e.ref : '' };
+}
+function quoteSeedLines() {
+  var cat = quoteCatEntries();
+  if (!cat.length) return [{ desc: '', qty: 1, price: '', unit: '', materialId: '', itemId: '' }];
+  return cat.map(quoteSeedLine);
+}
+function quoteItemsModel() {
+  quoteEnsureLids();
+  var used = {}, catOut = [], freeOut = [];
+  quoteCatEntries().forEach(function (e) {
+    var i = quoteLineIndex(e.key);
+    if (i >= 0 && draft.lines[i].lid) used[draft.lines[i].lid] = 1;
+    catOut.push({ key: e.key, group: e.group, name: e.name, code: e.code, unit: e.unit, price: e.price, on: i >= 0 });
+  });
+  /* البنود اللي كتبها بإيده بتظهر فوق عشان يشوفها على طول */
+  draft.lines.forEach(function (l) {
+    if (l.lid && used[l.lid]) return;
+    if (!String(l.desc || '').trim() && !num(l.price)) return;
+    freeOut.push({ key: 'l:' + l.lid, group: 'بنود مكتوبة في العرض', name: String(l.desc || 'بند'), code: '',
+      unit: String(l.unit || ''), price: num(l.price), on: true });
+  });
+  return freeOut.concat(catOut);
+}
+function quoteToggleItem(key) {
+  if (!draft || !key) return '';
+  quoteEnsureLids();
+  if (key.indexOf('l:') === 0) {
+    var lid = key.slice(2);
+    draft.lines = draft.lines.filter(function (l) { return l.lid !== lid; });
+    return 'off';
+  }
+  var cat = quoteCatEntries(), e = null, i;
+  for (i = 0; i < cat.length; i++) if (cat[i].key === key) { e = cat[i]; break; }
+  if (!e) return '';
+  var idx = quoteLineIndex(key);
+  if (idx >= 0) { draft.lines.splice(idx, 1); return 'off'; }
+  var nl = quoteSeedLine(e); nl.lid = 'ln' + (++lidSeq);
+  draft.lines.push(nl);
+  return 'on';
+}
+function quoteSetAll(on) {
+  quoteEnsureLids();
+  var cat = quoteCatEntries(), keep = {};
+  cat.forEach(function (e) { keep[e.key] = 1; });
+  if (on) {
+    cat.forEach(function (e) {
+      if (quoteLineIndex(e.key) < 0) { var nl = quoteSeedLine(e); nl.lid = 'ln' + (++lidSeq); draft.lines.push(nl); }
+    });
+  } else {
+    draft.lines = draft.lines.filter(function (l) {
+      var r = quoteLineRef(l);
+      return !(r && keep[r]);
+    });
+  }
+}
+function qiCounts() {
+  var all = quoteItemsModel(), on = 0;
+  all.forEach(function (e) { if (e.on) on++; });
+  return { on: on, all: all.length };
+}
+function qiFiltered() {
+  var q = sugNorm(qiState.q), all = quoteItemsModel();
+  if (!q) return all;
+  return all.filter(function (e) { return sugNorm(e.name + ' ' + e.code + ' ' + e.unit).indexOf(q) >= 0; });
+}
+function qiRowHTML(e) {
+  return '<div class="qrow' + (e.on ? ' on' : '') + '" data-act="q-item-toggle" data-qk="' + esc(e.key) + '">' +
+    '<span class="qbox">' + (e.on ? '✓' : '') + '</span>' +
+    '<div class="qmain"><div class="qt">' + (e.code ? '<span class="mcode">' + esc(e.code) + '</span>' : '') + esc(e.name || 'بند') + '</div>' +
+    '<div class="qs">' + esc(e.unit || 'بدون وحدة') + (num(e.price) ? ' · ' + fmtN(e.price) : ' · <b class="nosale">من غير سعر</b>') + '</div></div></div>';
+}
+function qiListHTML() {
+  var list = qiFiltered();
+  if (!list.length) {
+    var hasCat = quoteCatEntries().length > 0;
+    return '<div class="empty"><b>' + (hasCat ? 'مفيش صنف بالاسم ده' : 'مفيش أصناف في البرنامج لسه') + '</b>' +
+      (hasCat ? 'جرّب اسم أو كود تاني' : 'ضيف أصنافك من «الأصناف والأسعار» أو خاماتك من المخزن') + '</div>';
+  }
+  var shown = list.slice(0, qiState.limit), html = '', g = '';
+  shown.forEach(function (e) {
+    if (e.group !== g) { g = e.group; html += '<div class="qgroup">' + esc(g) + '</div>'; }
+    html += qiRowHTML(e);
+  });
+  if (list.length > shown.length) {
+    html += '<button class="btn sm ghost block" style="margin-top:10px" data-act="q-more">اعرض الباقي (' + (list.length - shown.length) + ')</button>';
+  }
+  return html;
+}
+function qiSyncCount() {
+  var c = qiCounts();
+  var el = document.getElementById('qiCount');
+  if (el) el.innerHTML = '<b>' + c.on + '</b> من ' + c.all + ' داخل العرض.';
+  var f = document.querySelector('#sheet .sheet-foot [data-act="q-done"]');
+  if (f) f.textContent = 'تمام — ' + c.on + ' صنف في العرض';
+}
+function qiSyncRow(key) {
+  var rows = document.querySelectorAll('#qiList .qrow'), list = qiFiltered(), on = false, j;
+  for (j = 0; j < list.length; j++) if (list[j].key === key) on = !!list[j].on;
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i].getAttribute('data-qk') !== key) continue;
+    rows[i].classList.toggle('on', on);
+    var b = rows[i].querySelector('.qbox'); if (b) b.textContent = on ? '✓' : '';
+    return;
+  }
+}
+function sheetQuoteItems() {
+  quoteEnsureLids();
+  var c = qiCounts();
+  var body = '<input class="search" id="qiQ" placeholder="دوّر بالاسم أو الكود" value="' + esc(qiState.q) + '">' +
+    '<div class="btn-row" style="margin:10px 0 6px">' +
+      '<button class="btn sm ghost" data-act="q-all">علّم الكل</button>' +
+      '<button class="btn sm ghost" data-act="q-none">شيل الكل</button></div>' +
+    '<div class="hint" id="qiCount"><b>' + c.on + '</b> من ' + c.all + ' داخل العرض.</div>' +
+    '<div class="hint">اللي تشيل علامته ميجيش في العرض ولا في الـPDF. «شيل الكل» بيشيل أصناف القوائم من العرض، والبنود اللي كتبتها بإيدك بتفضل تحت وتقدر تشيلها لوحدها.</div>' +
+    '<div id="qiList">' + qiListHTML() + '</div>';
+  openSheet('أصناف العرض', body, '<button class="btn block" data-act="q-done">تمام — ' + c.on + ' صنف في العرض</button>');
+}
+function quotePickCard() {
+  var c = qiCounts();
+  var noPrice = 0;
+  quoteItemsModel().forEach(function (e) { if (e.on && !num(e.price)) noPrice++; });
+  return '<div class="card qpick"><div class="card-h"><h3>أصناف العرض</h3>' +
+    '<span class="badge">' + c.on + ' من ' + c.all + '</span></div>' +
+    '<button class="btn sm block" data-act="q-items">علّم أو شيل علامة الأصناف</button>' +
+    '<div class="hint">كل أصنافك معلَّمة. اللي تشيل علامته ميجيش في العرض ولا في الـPDF.</div>' +
+    (noPrice ? '<div class="hint" style="color:#b45309">' + noPrice + ' صنف داخل العرض من غير سعر — اكتب سعره في البنود تحت.</div>' : '') +
+    '</div>';
+}
+var qiState = { q: '', limit: 80 };
 
 function lineRowHTML(l, i) {
   var mat = l.materialId ? materialById(l.materialId) : null;
@@ -1116,6 +1305,7 @@ function docFormBody() {
     return '<option value="' + p.id + '"' + (draft.partyId === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>';
   }).join('');
   var dl = '';
+  var linesHidden = !!(isQuote && draft.lines && draft.lines.length > 12 && !draft.linesOpen);
 
   var paidLbl = isPro ? 'العربون المدفوع' : 'مدفوع الآن';
   var dueLbl = isPro ? 'المتبقي عند التسليم' : (draft.editing ? 'المتبقي' : 'المتبقي بعد المدفوع');
@@ -1133,10 +1323,12 @@ function docFormBody() {
       (parties.length ? '' : '<button class="link" style="margin-top:4px" data-act="quick-party" data-kind="' + (wantCust ? 'customer' : 'supplier') + '">+ ضيف ' + (wantCust ? 'عميل' : 'مورد') + ' جديد دلوقتي</button>') +
       '</div>' +
     '</div>' +
+    (isQuote ? quotePickCard() : '') +
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
       '<label style="font-size:12.5px;font-weight:700;color:#68796f">البنود</label>' +
-      '<span class="line-note">كل بند في سطر لوحده</span></div>' +
-    '<div class="lines" id="linesBox">' + linesHTML() + '</div>' +
+      '<span class="line-note">' + (linesHidden ? 'اضغط «اعرض البنود» للتعديل' : 'كل بند في سطر لوحده') + '</span></div>' +
+    '<div class="lines" id="linesBox">' + (linesHidden ? '' : linesHTML()) + '</div>' +
+    (linesHidden ? '<button class="btn sm ghost block" style="margin-bottom:10px" data-act="lines-open">اعرض البنود (' + draft.lines.length + ' بند)</button>' : '') +
     '<button class="line-add-big" data-act="line-add">+ إضافة بند تاني</button>' + dl +
     '<div class="two">' +
       '<div class="field"><label>خصم</label><input class="input tnum" id="dDiscount" inputmode="decimal" value="' + esc(draft.discount) + '" placeholder="0"></div>' +
@@ -1760,7 +1952,7 @@ function saveQuote() {
   var partyId = $('#dParty').value;
   if (!partyId) { toast('اختار العميل'); return; }
   var lines = draft.lines.map(function (l) {
-    return { desc: String(l.desc || '').trim(), qty: num(l.qty), price: num(l.price), unit: String(l.unit || '').trim(), materialId: l.materialId || '' };
+    return { desc: String(l.desc || '').trim(), qty: num(l.qty), price: num(l.price), unit: String(l.unit || '').trim(), materialId: l.materialId || '', itemId: l.itemId || '' };
   }).filter(function (l) { return l.desc || l.price; });
   if (!lines.length) { toast('ضيف بند واحد على الأقل'); return; }
   var date = $('#dDate').value || todayStr();
@@ -2717,6 +2909,9 @@ function captureDraft() {
   if ($('#dDiscount')) draft.discount = $('#dDiscount').value;
   if ($('#dNote')) draft.note = $('#dNote').value;
   if ($('#dPaid')) draft.paid = $('#dPaid').value;
+  if ($('#dValid')) draft.validUntil = $('#dValid').value || '';
+  if ($('#dWarehouse')) draft.warehouse = $('#dWarehouse').value || '';
+  if ($('#dWarehouseCode')) draft.warehouseCode = $('#dWarehouseCode').value || '';
 }
 function setLineMaterial(i, id) {
   var l = draft && draft.lines[i];
@@ -3245,7 +3440,7 @@ function pdfLoadLogo() {
 function pdfCompany() {
   var s = state.settings;
   return {
-    name: s.company || '@@COMPANY@@',
+    name: s.company || 'ال سمير للتوريدات الفندقيه',
     activity: s.activity || '',
     phone: s.phone || '',
     address: s.address || '',
@@ -4584,7 +4779,22 @@ function handleAct(act, ds) {
     case 'edit-expense': sheetExpense(ds.id); break;
 
     case 'quick-party': draftPartyPick = true; sheetParty(null, ds.kind); break;
-    case 'line-add': if (sugState.open) sugHide(); draft.lines.push({ desc: '', qty: 1, price: '' }); $('#linesBox').innerHTML = linesHTML(); updateDocTotals(); focusLastLine(); break;
+    case 'q-items': captureDraft(); qiState.q = ''; qiState.limit = 80; sheetQuoteItems(); break;
+    case 'q-item-toggle': {
+      var qk = String(ds.qk || '');
+      if (quoteToggleItem(qk)) {
+        if (qk.indexOf('l:') === 0) { var ql = $('#qiList'); if (ql) ql.innerHTML = qiListHTML(); }
+        else { qiSyncRow(qk); }
+        qiSyncCount();
+      }
+      break;
+    }
+    case 'q-all': quoteSetAll(true); sheetQuoteItems(); break;
+    case 'q-none': quoteSetAll(false); sheetQuoteItems(); break;
+    case 'q-more': qiState.limit += 80; { var qm = $('#qiList'); if (qm) qm.innerHTML = qiListHTML(); } break;
+    case 'q-done': openDraftSheet(); break;
+    case 'lines-open': draft.linesOpen = true; openDraftSheet(); break;
+    case 'line-add': if (sugState.open) sugHide(); draft.linesOpen = true; draft.lines.push({ desc: '', qty: 1, price: '' }); $('#linesBox').innerHTML = linesHTML(); updateDocTotals(); focusLastLine(); break;
     case 'line-del':
       if (draft.lines.length <= 1) { draft.lines = [{ desc: '', qty: 1, price: '' }]; }
       else { draft.lines.splice(num(ds.i), 1); }
@@ -5284,6 +5494,7 @@ function bind() {
     if (t.id === 'accSearch') { ui.accQ = t.value; var pl = $('#partyList'); if (pl) pl.innerHTML = partyListHTML(); return; }
     if (t.id === 'matSearch') { ui.matQ = t.value; var ml = $('#matList'); if (ml) ml.innerHTML = matListHTML(); return; }
     if (t.id === 'pickQ') { var pk = $('#pickList'); if (pk) pk.innerHTML = pickListHTML(); return; }
+    if (t.id === 'qiQ') { qiState.q = t.value; qiState.limit = 80; var qi2 = $('#qiList'); if (qi2) qi2.innerHTML = qiListHTML(); return; }
     if (t.id === 'mvQty' || t.id === 'mvPrice') { updateMvTotals($('#mvExp') ? 'out' : 'in', ''); return; }
     if (t.id === 'dDiscount' || t.id === 'dPaid') { updateDocTotals(); return; }
     if (t.dataset && t.dataset.li !== undefined && draft) {
