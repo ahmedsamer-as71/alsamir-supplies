@@ -84,7 +84,7 @@ h1,h2,h3,h4{margin:0; font-weight:700}
 .stat .val{font-size:17px; font-weight:700; margin-top:2px}
 .stat .val.out{color:var(--out)}
 .stat .val.in{color:var(--in)}
-.quick{display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-bottom:12px}
+.quick{display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:12px}
 .quick button{
   background:var(--card); border:0; border-radius:14px; padding:10px 2px 8px; box-shadow:var(--shadow);
   display:flex; flex-direction:column; align-items:center; gap:5px; font-size:10.5px; color:var(--ink);
@@ -152,6 +152,8 @@ h1,h2,h3,h4{margin:0; font-weight:700}
 .line:last-child{border-bottom:0}
 .line .input{height:40px; padding:0 8px; font-size:14px; border-radius:9px}
 .line .lt{font-size:12px; color:var(--muted); text-align:center; grid-column:1/-1; padding:0 2px 2px; display:flex; justify-content:space-between}
+.lt .lt-u{display:flex; align-items:center; gap:6px; color:#68796f; font-weight:700}
+.lt .lt-u .input{height:32px; width:96px; padding:0 6px; font-size:13px; border-radius:8px}
 .line-del{background:#fdecea; border:0; color:var(--out); width:26px; height:40px; border-radius:9px; font-size:16px; cursor:pointer; line-height:1}
 .line-head{display:grid; grid-template-columns:1fr 58px 76px 26px; gap:6px; padding:6px 8px; background:#f4f7f6; font-size:11px; color:var(--muted); font-weight:700}
 
@@ -297,6 +299,7 @@ h1,h2,h3,h4{margin:0; font-weight:700}
 .cloud-chip.cloud-pending b,.cloud-chip.cloud-busy b{color:#8a6a1c}
 .cloud-chip.cloud-offline b,.cloud-chip.cloud-error b{color:#932a22}
 .seg.three-seg button{font-size:12.5px; padding:9px 2px}
+.seg.four-seg button{font-size:11.5px; padding:9px 2px}
 .doc{position:relative; overflow:hidden}
 .doc .d-wm{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:110px; font-weight:800; color:rgba(179,53,44,.07); transform:rotate(-30deg); pointer-events:none; letter-spacing:8px; -webkit-print-color-adjust:exact; print-color-adjust:exact}
 .doc .d-warn{background:#fdecea; border:1px solid #f6cfca; color:#932a22; font-weight:700; border-radius:6px; padding:5px 9px; margin:0 0 8px; font-size:11.5px}
@@ -463,8 +466,8 @@ function emptyState() {
       company: 'ال سمير للتوريدات الفندقيه', activity: 'توريدات', phone: '', address: '',
       logo: LOGO_DEFAULT, footer: 'شكرًا لتعاملكم معنا', openingCash: 0
     },
-    counters: { invoice: 0, supply: 0, receipt: 0, payment: 0, expense: 0, proforma: 0, material: 0 },
-    parties: [], items: [], invoices: [], vouchers: [], expenses: [], proformas: [], materials: [], matMoves: [], employees: [], empMoves: []
+    counters: { invoice: 0, supply: 0, receipt: 0, payment: 0, expense: 0, proforma: 0, material: 0, quote: 0 },
+    parties: [], items: [], invoices: [], vouchers: [], expenses: [], proformas: [], quotes: [], materials: [], matMoves: [], employees: [], empMoves: []
   };
 }
 
@@ -481,6 +484,7 @@ function mergeState(raw) {
     vouchers: Array.isArray(raw.vouchers) ? raw.vouchers : [],
     expenses: Array.isArray(raw.expenses) ? raw.expenses : [],
     proformas: Array.isArray(raw.proformas) ? raw.proformas : [],
+    quotes: Array.isArray(raw.quotes) ? raw.quotes : [],
     materials: Array.isArray(raw.materials) ? raw.materials : [],
     matMoves: Array.isArray(raw.matMoves) ? raw.matMoves : [],
     employees: Array.isArray(raw.employees) ? raw.employees : [],
@@ -737,7 +741,8 @@ var ICON = {
   box: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.4 12 3l9 5.4v7.2L12 21l-9-5.4z"/><path d="M3 8.4 12 13.8l9-5.4"/><path d="M12 13.8V21"/></svg>',
   boxIn: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 4l9 5.5V19l-9 1.5L3 19z"/><path d="M12 8v8M9 13l3 3 3-3"/></svg>',
   boxOut: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 4l9 5.5V19l-9 1.5L3 19z"/><path d="M12 16V8M9 11l3-3 3 3"/></svg>',
-  pro: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.5h6v3.2H9z"/><path d="M7.6 4.6H6.4A1.9 1.9 0 0 0 4.5 6.5v12.6a1.9 1.9 0 0 0 1.9 1.9h11.2a1.9 1.9 0 0 0 1.9-1.9V6.5a1.9 1.9 0 0 0-1.9-1.9h-1.2"/><path d="M8.6 11h6.8M8.6 15h4.2"/></svg>'
+  pro: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.5h6v3.2H9z"/><path d="M7.6 4.6H6.4A1.9 1.9 0 0 0 4.5 6.5v12.6a1.9 1.9 0 0 0 1.9 1.9h11.2a1.9 1.9 0 0 0 1.9-1.9V6.5a1.9 1.9 0 0 0-1.9-1.9h-1.2"/><path d="M8.6 11h6.8M8.6 15h4.2"/></svg>',
+  quote: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h10v18l-2.5-1.6L12 21l-2.5-1.6L7 21z"/><path d="M10 8h4"/><path d="M10 12h4"/></svg>'
 };
 
 /* ---------- shell ---------- */
@@ -861,6 +866,7 @@ function viewHome() {
 
   h += '<div class="quick">' +
     '<button data-act="new-doc" data-kind="invoice">' + ICON.inv + 'فاتورة</button>' +
+    '<button data-act="new-quote">' + ICON.quote + 'عرض سعر</button>' +
     '<button data-act="new-doc" data-kind="proforma">' + ICON.pro + 'أمر تشغيل</button>' +
     '<button data-act="new-doc" data-kind="supply">' + ICON.supply + 'أمر توريد</button>' +
     '<button data-act="new-voucher" data-kind="in">' + ICON.in + 'سند قبض</button>' +
@@ -936,6 +942,7 @@ function filteredDocs() {
 
 function docListHTML() {
   if (ui.docTab === 'proforma') return proformaListHTML();
+  if (ui.docTab === 'quotes') return quoteListHTML();
   var list = filteredDocs();
   if (!list.length) {
     return '<div class="empty"><b>مفيش ' + (ui.docTab === 'invoice' ? 'فواتير' : 'أوامر توريد') + ' هنا</b>اضغط + لإنشاء ' + (ui.docTab === 'invoice' ? 'فاتورة' : 'أمر توريد') + '</div>';
@@ -948,12 +955,12 @@ function docListHTML() {
 }
 
 function viewDocs() {
-  var tabs = [['invoice', 'فواتير بيع'], ['proforma', 'أوامر تشغيل'], ['supply', 'أوامر توريد']];
+  var tabs = [['invoice', 'فواتير بيع'], ['proforma', 'أوامر تشغيل'], ['supply', 'أوامر توريد'], ['quotes', 'عروض أسعار']];
   var h = '';
-  h += '<div class="seg three-seg">' + tabs.map(function (t) {
+  h += '<div class="seg four-seg">' + tabs.map(function (t) {
     return '<button class="' + (ui.docTab === t[0] ? 'on' : '') + '" data-act="doc-tab" data-t="' + t[0] + '">' + t[1] + '</button>';
   }).join('') + '</div>';
-  h += '<input class="search" id="docSearch" placeholder="' + (ui.docTab === 'proforma' ? 'دوّر باسم العميل أو رقم أمر التشغيل' : 'دوّر باسم العميل أو رقم المستند') + '" value="' + esc(ui.docQ) + '">';
+  h += '<input class="search" id="docSearch" placeholder="' + (ui.docTab === 'proforma' ? 'دوّر باسم العميل أو رقم أمر التشغيل' : ui.docTab === 'quotes' ? 'دوّر باسم العميل أو رقم عرض السعر' : 'دوّر باسم العميل أو رقم المستند') + '" value="' + esc(ui.docQ) + '">';
   h += '<div class="card"><div id="docList">' + docListHTML() + '</div></div>';
   return h;
 }
@@ -1057,17 +1064,19 @@ var draft = null;
 
 function newDraft(kind, id) {
   if (id) {
-    var src = kind === 'proforma' ? proformaById(id) : docById(id);
+    var src = kind === 'proforma' ? proformaById(id) : kind === 'quote' ? quoteById(id) : docById(id);
     if (!src) return;
     draft = {
       id: src.id, kind: kind, no: src.no, date: src.date, partyId: src.partyId,
-      lines: docLines(src).map(function (l) { return { desc: l.desc, qty: l.qty, price: l.price, materialId: l.materialId || '' }; }),
-      discount: src.discount || '', note: src.note || '', paid: '', editing: true
+      lines: docLines(src).map(function (l) { return { desc: l.desc, qty: l.qty, price: l.price, unit: l.unit || '', materialId: l.materialId || '' }; }),
+      discount: src.discount || '', note: src.note || '', paid: '', editing: true,
+      validUntil: src.validUntil || '', warehouse: src.warehouse || '', warehouseCode: src.warehouseCode || ''
     };
   } else {
     draft = {
       id: '', kind: kind, no: (num(state.counters[kind]) + 1), date: todayStr(), partyId: '',
-      lines: [{ desc: '', qty: 1, price: '', materialId: '' }], discount: '', note: '', paid: '', editing: false
+      lines: [{ desc: '', qty: 1, price: '', unit: '', materialId: '' }], discount: '', note: '', paid: '', editing: false,
+      validUntil: kind === 'quote' ? qValidDefault() : '', warehouse: '', warehouseCode: ''
     };
   }
 }
@@ -1084,7 +1093,11 @@ function lineRowHTML(l, i) {
     '<input class="input tnum" data-li="' + i + '" data-lf="price" inputmode="decimal" placeholder="السعر" value="' + esc(l.price) + '">' +
     '<button class="line-del" data-act="line-del" data-i="' + i + '">✕</button>' +
     matHTML +
-    '<div class="lt"><span>الإجمالي</span><span class="tnum">' + fmtN(num(l.qty) * num(l.price)) + '</span></div>' +
+    '<div class="lt">' +
+      ((draft && draft.kind === 'quote')
+        ? '<span class="lt-u"><span>الوحدة</span><input class="input" data-li="' + i + '" data-lf="unit" list="qUnitsList" value="' + esc(l.unit || '') + '" placeholder="قطعة / كجم"></span>'
+        : '') +
+      '<span>الإجمالي</span><span class="tnum">' + fmtN(num(l.qty) * num(l.price)) + '</span></div>' +
     '</div>';
 }
 
@@ -1095,6 +1108,7 @@ function linesHTML() {
 
 function docFormBody() {
   var isPro = draft.kind === 'proforma';
+  var isQuote = draft.kind === 'quote';
   var isInv = draft.kind === 'invoice';
   var wantCust = draft.kind !== 'supply';
   var parties = state.parties.filter(function (p) { return p.kind === (wantCust ? 'customer' : 'supplier'); });
@@ -1105,7 +1119,9 @@ function docFormBody() {
 
   var paidLbl = isPro ? 'العربون المدفوع' : 'مدفوع الآن';
   var dueLbl = isPro ? 'المتبقي عند التسليم' : (draft.editing ? 'المتبقي' : 'المتبقي بعد المدفوع');
-  var tailHint = isPro
+  var tailHint = isQuote
+    ? '<div class="hint">عرض السعر مش فاتورة: مش بيتسجل على حساب العميل ولا الخزنة ولا المخزن. لما العميل يوافق اضغط «حوّله فاتورة» من صفحة العرض.</div>'
+    : isPro
     ? '<div class="hint">أمر التشغيل المبدئي مش فاتورة: العربون بيتسجل سند قبض على الخزنة وعلى حساب العميل، ولما تدوس «تم التسليم» بيتحول فاتورة بنفس البنود والعربون محسوب عليها.</div>'
     : (draft.editing ? '<div class="hint">لتسجيل دفعة على المستند ده استخدم زر «سداد» من صفحته.</div>'
       : '<div class="hint">لو سجّلت مدفوع، البرنامج هيعمل سند ' + (isInv ? 'قبض' : 'صرف') + ' على الخزنة ويخصمه من حساب ' + (isInv ? 'العميل' : 'المورد') + ' تلقائيًا.</div>');
@@ -1124,19 +1140,28 @@ function docFormBody() {
     '<button class="line-add-big" data-act="line-add">+ إضافة بند تاني</button>' + dl +
     '<div class="two">' +
       '<div class="field"><label>خصم</label><input class="input tnum" id="dDiscount" inputmode="decimal" value="' + esc(draft.discount) + '" placeholder="0"></div>' +
-      (draft.editing ? '' : '<div class="field"><label>' + paidLbl + '</label><input class="input tnum" id="dPaid" inputmode="decimal" value="' + esc(draft.paid) + '" placeholder="0"></div>') +
+      ((draft.editing || isQuote) ? '' : '<div class="field"><label>' + paidLbl + '</label><input class="input tnum" id="dPaid" inputmode="decimal" value="' + esc(draft.paid) + '" placeholder="0"></div>') +
     '</div>' +
+    (isQuote ? '<div class="two">' +
+      '<div class="field"><label>قسم المخزن</label><input class="input" id="dWarehouse" list="qGroupsList" value="' + esc(draft.warehouse || '') + '" placeholder="ورق / أحبار …"></div>' +
+      '<div class="field"><label>كود المخزن</label><input class="input" id="dWarehouseCode" value="' + esc(draft.warehouseCode || '') + '" placeholder="WR-001"></div></div>' +
+      '<div class="field"><label>العرض صالح حتى</label><input class="input" type="date" id="dValid" value="' + esc(draft.validUntil || '') + '"></div>' +
+      '<datalist id="qGroupsList">' + uniqList(MAT_GROUPS.concat(matGroups())).map(function (g) { return '<option value="' + esc(g) + '"></option>'; }).join('') + '</datalist>' +
+      '<datalist id="qUnitsList">' + uniqList(['قطعة', 'كجم', 'متر', 'رول', 'كرتون', 'لتر', 'دستة'].concat(state.materials.map(function (m) { return m.unit || ''; })).concat(state.items.map(function (it) { return it.unit || ''; }))).map(function (u) { return '<option value="' + esc(u) + '"></option>'; }).join('') + '</datalist>' : '') +
     '<div class="field"><label>ملاحظات</label><input class="input" id="dNote" value="' + esc(draft.note) + '" placeholder="اختياري"></div>' +
     '<div class="totbar"><div><div class="k">الإجمالي</div><div class="v tnum" id="dTotal">0.00</div></div>' +
-    '<div style="text-align:left"><div class="k">' + dueLbl + '</div><div class="v tnum" id="dDue" style="color:#b3352c">0.00</div></div></div>' +
+    (isQuote ? '<div style="text-align:left"><div class="k">الصافي بعد الخصم</div><div class="v tnum" id="dDue">0.00</div></div></div>'
+      : '<div style="text-align:left"><div class="k">' + dueLbl + '</div><div class="v tnum" id="dDue" style="color:#b3352c">0.00</div></div></div>') +
     tailHint;
   return body;
 }
 
 function openDraftSheet() {
-  var title = (draft.id ? 'تعديل ' : '') + (draft.kind === 'proforma' ? 'أمر تشغيل مبدئي' : draft.kind === 'invoice' ? 'فاتورة بيع' : 'أمر توريد') + ' #' + draft.no;
-  openSheet(title, docFormBody(),
-    '<button class="btn block" data-act="' + (draft.kind === 'proforma' ? 'save-proforma' : 'save-doc') + '">' + (draft.kind === 'proforma' ? 'حفظ أمر التشغيل' : 'حفظ المستند') + '</button>');
+  var kname = draft.kind === 'proforma' ? 'أمر تشغيل مبدئي' : draft.kind === 'invoice' ? 'فاتورة بيع' : draft.kind === 'quote' ? 'عرض سعر' : 'أمر توريد';
+  var title = (draft.id ? 'تعديل ' : '') + kname + ' #' + draft.no;
+  var saveAct = draft.kind === 'proforma' ? 'save-proforma' : draft.kind === 'quote' ? 'save-quote' : 'save-doc';
+  var saveLbl = draft.kind === 'proforma' ? 'حفظ أمر التشغيل' : draft.kind === 'quote' ? 'حفظ عرض السعر' : 'حفظ المستند';
+  openSheet(title, docFormBody(), '<button class="btn block" data-act="' + saveAct + '">' + saveLbl + '</button>');
   updateDocTotals();
 }
 function sheetDoc(id, kind, partyId) {
@@ -1192,6 +1217,7 @@ function sugVocab() {
   docs.forEach(function (d) {
     (docLines(d) || []).forEach(function (l) { add(l.desc, num(l.price), d.createdAt); });
   });
+  (state.quotes || []).forEach(function (q) { (docLines(q) || []).forEach(function (l) { add(l.desc, num(l.price), q.createdAt); }); });
   (state.items || []).forEach(function (it) { add(it.name, num(it.price), it.createdAt || ''); });
   (state.materials || []).forEach(function (m) { add(m.name, 0, ''); });
   out.sort(function (a, b) {
@@ -1389,7 +1415,8 @@ function sheetDocDetail(id) {
     '<div class="row-s">' + (p && p.phone ? esc(p.phone) : (isInv ? 'عميل' : 'مورد')) + '</div></div>' +
     '<div class="row-side muted" style="font-size:18px">‹</div></div>' +
     (d.note ? '<div class="hint">' + esc(d.note) + '</div>' : '') +
-    (d.proformaId ? '<div class="hint">مصدر المستند: أمر تشغيل مبدئي #' + esc(d.proformaNo || '') + '</div>' : '') + '</div>';
+    (d.proformaId ? '<div class="hint">مصدر المستند: أمر تشغيل مبدئي #' + esc(d.proformaNo || '') + '</div>' : '') +
+    (d.quoteNo ? '<div class="hint">مصدر المستند: عرض سعر #' + esc(d.quoteNo) + '</div>' : '') + '</div>';
 
   body += '<div class="card" style="padding:10px 12px"><div class="rows">' +
     docLines(d).map(function (l, i) {
@@ -1451,6 +1478,7 @@ function sheetPartyDetail(id) {
   body += '<div class="btn-row" style="margin-bottom:10px">' +
     '<button class="btn sm" data-act="new-doc" data-kind="' + (isC ? 'invoice' : 'supply') + '" data-party="' + p.id + '">' + (isC ? 'فاتورة' : 'أمر توريد') + '</button>' +
     '<button class="btn sm ghost" data-act="new-voucher" data-kind="' + (isC ? 'in' : 'out') + '" data-party="' + p.id + '">' + (isC ? 'سند قبض' : 'سند صرف') + '</button>' +
+    (isC ? '<button class="btn sm ghost" data-act="new-quote" data-party="' + p.id + '">عرض سعر</button>' : '') +
     '</div>';
   body += '<div class="card"><div class="card-h"><h3>كشف الحساب</h3><button class="link" data-act="stmt-open" data-id="' + p.id + '">فتح الكشف</button></div>';
   body += ents.length ? '<div class="rows">' + ents.slice().reverse().map(function (e) {
@@ -1653,6 +1681,7 @@ function sheetNewMenu() {
     ['new-doc', 'invoice', 'فاتورة بيع', 'لعميل - بتتسجل على حسابه'],
     ['new-doc', 'proforma', 'أمر تشغيل مبدئي', 'بعربون - بيتحول فاتورة عند التسليم'],
     ['new-doc', 'supply', 'أمر توريد', 'من مورد - بيتسجل على حسابه'],
+    ['new-quote', '', 'عرض سعر', 'لعميل - PDF باللوجو، ومش بيتسجل على حسابه'],
     ['new-voucher', 'in', 'سند قبض', 'فلوس داخلة للخزنة'],
     ['new-voucher', 'out', 'سند صرف', 'فلوس خارجة من الخزنة'],
     ['new-expense', '', 'مصروف عام', 'كهرباء، إيجار، مرتبات...'],
@@ -1667,6 +1696,236 @@ function sheetNewMenu() {
       (r[3] ? '<div class="row-s">' + r[3] + '</div>' : '') + '</div><div class="row-side muted" style="font-size:18px">‹</div></div>';
   }).join('') + '</div></div>';
   openSheet('إضافة جديدة', body, '');
+}
+
+
+/* ================= عروض الأسعار (21-12-2026) =================
+   عرض سعر لعميل معيّن: بنود وكميات ووحدة وسعر وحدة، وبيطلع PDF باللوجو.
+   مستقل تمامًا عن الفواتير: مش بيتسجل على حساب العميل ولا الخزنة ولا المخزن.
+   الحساب بيتحرك بس لما يتحول فاتورة. رقمه في سلسلة لوحده (counters.quote). */
+function qValidDefault() {
+  var d = new Date();
+  d.setDate(d.getDate() + 14);
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+function quoteById(id) { for (var i = 0; i < state.quotes.length; i++) if (state.quotes[i].id === id) return state.quotes[i]; return null; }
+function quoteStatus(q) { return q.status || 'open'; }
+function quoteIsExpired(q) { return quoteStatus(q) === 'open' && !!q.validUntil && String(q.validUntil).slice(0, 10) < todayStr(); }
+function quoteBadge(q) {
+  var st = quoteStatus(q);
+  if (st === 'converted') {
+    var inv = q.invoiceId ? docById(q.invoiceId) : null;
+    return '<span class="badge paid">فاتورة' + (inv ? ' #' + inv.no : '') + '</span>';
+  }
+  if (quoteIsExpired(q)) return '<span class="badge due">انتهى</span>';
+  return '<span class="badge">قائم</span>';
+}
+function quoteStoreLine(q) {
+  var a = [];
+  if (q.warehouse) a.push('قسم المخزن: ' + q.warehouse);
+  if (q.warehouseCode) a.push('كود المخزن: ' + q.warehouseCode);
+  return a.join('   ·   ');
+}
+function quoteLineText(l) {
+  return fmtQty(l.qty) + (l.unit ? ' ' + l.unit : '') + ' × ' + fmtN(l.price);
+}
+function filteredQuotes() {
+  var q = ui.docQ.trim().toLowerCase();
+  return state.quotes.filter(function (x) {
+    if (!q) return true;
+    return (partyName(x.partyId) + ' ' + x.no + ' ' + (x.note || '') + ' ' + (x.warehouse || '') + ' ' + (x.warehouseCode || '') + ' ' +
+      docLines(x).map(function (l) { return (l.desc || '') + ' ' + (l.unit || ''); }).join(' ')).toLowerCase().indexOf(q) >= 0;
+  }).sort(function (a, b) { return (a.date < b.date ? 1 : a.date > b.date ? -1 : 0); });
+}
+function quoteRow(q) {
+  return '<div class="row" data-act="open-quote" data-id="' + q.id + '">' +
+    '<div class="row-main"><div class="row-t">' + esc(partyName(q.partyId)) + ' · #' + q.no + '</div>' +
+    '<div class="row-s">' + fmtDate(q.date) + ' ' + quoteBadge(q) + (q.warehouse ? ' · ' + esc(q.warehouse) : '') + (q.warehouseCode ? ' · ' + esc(q.warehouseCode) : '') + '</div></div>' +
+    '<div class="row-side"><div class="row-amt tnum">' + fmtN(docTotal(q)) + '</div></div></div>';
+}
+function quoteListHTML() {
+  var list = filteredQuotes();
+  if (!list.length) {
+    return '<div class="empty"><b>مفيش عروض أسعار هنا</b>اضغط + لإنشاء عرض سعر لعميل</div>';
+  }
+  var open = list.filter(function (q) { return quoteStatus(q) === 'open'; });
+  var total = open.reduce(function (s, q) { return s + docTotal(q); }, 0);
+  return '<div class="totbar"><div><div class="k">عروض قائمة</div><div class="v tnum">' + open.length + '</div></div>' +
+    '<div style="text-align:left"><div class="k">إجمالي العروض القائمة</div><div class="v tnum">' + fmtN(total) + '</div></div></div>' +
+    '<div class="rows">' + list.map(quoteRow).join('') + '</div>';
+}
+
+function saveQuote() {
+  if (!draft) return;
+  var partyId = $('#dParty').value;
+  if (!partyId) { toast('اختار العميل'); return; }
+  var lines = draft.lines.map(function (l) {
+    return { desc: String(l.desc || '').trim(), qty: num(l.qty), price: num(l.price), unit: String(l.unit || '').trim(), materialId: l.materialId || '' };
+  }).filter(function (l) { return l.desc || l.price; });
+  if (!lines.length) { toast('ضيف بند واحد على الأقل'); return; }
+  var date = $('#dDate').value || todayStr();
+  var disc = num($('#dDiscount').value);
+  var note = ($('#dNote').value || '').trim();
+  var validUntil = $('#dValid') ? ($('#dValid').value || '') : (draft.validUntil || '');
+  var warehouse = $('#dWarehouse') ? ($('#dWarehouse').value || '').trim() : (draft.warehouse || '');
+  var warehouseCode = $('#dWarehouseCode') ? ($('#dWarehouseCode').value || '').trim() : (draft.warehouseCode || '');
+  if (!draft.id) {
+    state.counters.quote = num(state.counters.quote) + 1;
+    state.quotes.push({
+      id: uid('qt'), kind: 'quote', no: state.counters.quote, date: date, partyId: partyId,
+      lines: lines, discount: disc, note: note, validUntil: validUntil,
+      warehouse: warehouse, warehouseCode: warehouseCode,
+      status: 'open', invoiceId: '', createdAt: nowISO()
+    });
+  } else {
+    var ex = quoteById(draft.id); if (!ex) return;
+    if (quoteStatus(ex) === 'converted') { toast('العرض اتحول لفاتورة — عدّل الفاتورة'); return; }
+    ex.date = date; ex.partyId = partyId; ex.lines = lines; ex.discount = disc; ex.note = note;
+    ex.validUntil = validUntil; ex.warehouse = warehouse; ex.warehouseCode = warehouseCode;
+  }
+  closeSheet(); save(); toast('تم حفظ عرض السعر');
+}
+
+function delQuote(id) {
+  var q = quoteById(id); if (!q) return;
+  if (quoteStatus(q) === 'converted') { toast('العرض اتحول لفاتورة — امسح الفاتورة الأول لو محتاج'); return; }
+  if (!confirm('حذف عرض السعر #' + q.no + '؟')) return;
+  state.quotes = state.quotes.filter(function (x) { return x.id !== id; });
+  closeSheet(); save(); toast('تم الحذف');
+}
+
+function sheetQuoteDetail(id) {
+  var q = quoteById(id); if (!q) return;
+  var total = docTotal(q), st = quoteStatus(q);
+  var inv = q.invoiceId ? docById(q.invoiceId) : null;
+  var body = '<div class="card"><div class="card-h"><h3>عرض سعر #' + q.no + '</h3>' + quoteBadge(q) + '</div>' +
+    '<div class="row" style="border:0;padding:2px 0" data-act="open-party" data-id="' + q.partyId + '">' +
+    '<div class="row-main"><div class="row-t">' + esc(partyName(q.partyId)) + '</div>' +
+    '<div class="row-s">' + fmtDate(q.date) + (q.validUntil ? ' · صالح حتى ' + fmtDate(q.validUntil) : '') + '</div></div>' +
+    '<div class="row-side muted" style="font-size:18px">‹</div></div>' +
+    (q.warehouse ? '<div class="hint">قسم المخزن: ' + esc(q.warehouse) + '</div>' : '') +
+    (q.warehouseCode ? '<div class="hint">كود المخزن: ' + esc(q.warehouseCode) + '</div>' : '') +
+    (q.note ? '<div class="hint">' + esc(q.note) + '</div>' : '') + '</div>';
+
+  body += '<div class="card" style="padding:10px 12px"><div class="rows">' +
+    docLines(q).map(function (l, i) {
+      var mat = l.materialId ? materialById(l.materialId) : null;
+      return '<div class="row" style="cursor:default"><div class="row-main"><div class="row-t">' + esc(l.desc || 'بند ' + (i + 1)) + '</div>' +
+        '<div class="row-s tnum">' + esc(quoteLineText(l)) + (mat ? ' · ' + esc(mat.code) : '') + '</div></div>' +
+        '<div class="row-side"><div class="row-amt tnum">' + fmtN(num(l.qty) * num(l.price)) + '</div></div></div>';
+    }).join('') + '</div></div>';
+
+  body += '<div class="card">' +
+    '<div class="row" style="cursor:default"><div class="row-main"><div class="row-t">الإجمالي</div></div><div class="row-side"><div class="row-amt tnum">' + fmtN(docSub(q)) + '</div></div></div>' +
+    (num(q.discount) ? '<div class="row" style="cursor:default"><div class="row-main"><div class="row-t">خصم</div></div><div class="row-side"><div class="row-amt out tnum">- ' + fmtN(q.discount) + '</div></div></div>' : '') +
+    '<div class="row" style="cursor:default;border:0"><div class="row-main"><div class="row-t">الصافي</div></div>' +
+    '<div class="row-side"><div class="row-amt tnum">' + fmtN(total) + '</div></div></div></div>';
+
+  body += '<div class="btn-row" style="margin-bottom:8px">' +
+    '<button class="btn sm" data-act="pdf-quote" data-id="' + q.id + '">PDF · واتساب</button>' +
+    '<button class="btn sm ghost" data-act="print-quote" data-id="' + q.id + '">طباعة</button></div>';
+
+  if (st === 'converted') {
+    body += (inv ? '<button class="btn block" data-act="open-doc" data-id="' + inv.id + '">افتح الفاتورة #' + inv.no + '</button>'
+      : '<div class="hint">العرض اتحول لفاتورة.</div>');
+  } else {
+    body += '<button class="btn block" style="margin-bottom:8px" data-act="quote-to-invoice" data-id="' + q.id + '">العميل وافق — حوّله فاتورة</button>' +
+      '<div class="btn-row">' +
+      '<button class="btn sm ghost" data-act="edit-quote" data-id="' + q.id + '">تعديل</button>' +
+      '<button class="btn sm danger" data-act="del-quote" data-id="' + q.id + '">حذف</button></div>';
+  }
+  openSheet('عرض سعر #' + q.no, body, '');
+}
+
+function sheetQuoteToInvoice(id) {
+  var q = quoteById(id); if (!q) return;
+  if (quoteStatus(q) === 'converted') { toast('العرض اتحول لفاتورة قبل كده'); return; }
+  var body = '<div class="card">' +
+    '<div class="row" style="cursor:default"><div class="row-main"><div class="row-t">العميل</div></div><div class="row-side">' + esc(partyName(q.partyId)) + '</div></div>' +
+    '<div class="row" style="cursor:default;border:0"><div class="row-main"><div class="row-t">إجمالي العرض</div></div><div class="row-side tnum">' + fmtN(docTotal(q)) + '</div></div></div>' +
+    '<div class="banner"><div class="b-main"><b>هتتفتح فاتورة بيع بنفس البنود</b>راجعها واحفظها. الحساب والخزنة والمخزن بيتحركوا وقت الحفظ بس.</div></div>';
+  openSheet('تحويل عرض السعر #' + q.no + ' لفاتورة', body,
+    '<button class="btn block" data-act="do-quote-invoice" data-id="' + q.id + '">افتح الفاتورة جاهزة</button>');
+}
+
+function doQuoteToInvoice(id) {
+  var q = quoteById(id); if (!q) return;
+  closeSheet();
+  newDraft('invoice', null);
+  draft.partyId = q.partyId;
+  draft.lines = docLines(q).map(function (l) { return { desc: l.desc, qty: l.qty, price: l.price, unit: l.unit || '', materialId: l.materialId || '' }; });
+  if (!draft.lines.length) draft.lines = [{ desc: '', qty: 1, price: '', materialId: '' }];
+  draft.discount = num(q.discount) ? q.discount : '';
+  draft.note = q.note || '';
+  draft.warehouse = q.warehouse || ''; draft.warehouseCode = q.warehouseCode || '';
+  draft.quoteId = q.id; draft.quoteNo = q.no;
+  openDraftSheet();
+}
+
+function quoteHTML(q) {
+  var pr = party(q.partyId);
+  var lines = docLines(q);
+  var sub = docSub(q), disc = num(q.discount), total = docTotal(q);
+  var rows = lines.map(function (l, i) {
+    var mat = l.materialId ? materialById(l.materialId) : null;
+    return '<tr><td class="c">' + (i + 1) + '</td><td>' + esc(l.desc || '') + (mat ? ' <span style="color:#8a6a18">[' + esc(mat.code) + ']</span>' : '') +
+      '</td><td class="c">' + fmtQty(l.qty) + '</td><td class="c">' + esc(l.unit || '') + '</td><td class="n">' + fmtN(l.price) + '</td><td class="n">' + fmtN(num(l.qty) * num(l.price)) + '</td></tr>';
+  }).join('');
+  return '<div class="doc"><div class="d-wm">عرض سعر</div>' + coHead() +
+    '<div class="d-title"><b>عرض سعر</b>' +
+    '<span>رقم: ' + q.no + '</span><span>التاريخ: ' + fmtDate(q.date) + '</span></div>' +
+    (q.warehouse ? '<div class="d-range">قسم المخزن: ' + esc(q.warehouse) + (q.warehouseCode ? ' &nbsp;·&nbsp; كود المخزن: ' + esc(q.warehouseCode) : '') + '</div>' : '') +
+    '<div class="d-warn">عرض سعر وليس فاتورة' + (q.validUntil ? ' — ساري حتى ' + fmtDate(q.validUntil) : '') + '.</div>' +
+    '<div class="d-parties">' +
+    '<div class="d-box"><div class="k">العميل</div><div class="v">' + esc(pr ? pr.name : '—') + '</div>' +
+    (pr && pr.phone ? '<div>ت: ' + esc(pr.phone) + '</div>' : '') +
+    (pr && pr.address ? '<div>' + esc(pr.address) + '</div>' : '') + '</div>' +
+    '<div class="d-box"><div class="k">إجمالي العرض</div><div class="v">' + money(total) + '</div>' +
+    '<div>' + (q.validUntil ? 'صالح حتى ' + fmtDate(q.validUntil) : 'بدون تاريخ انتهاء') + '</div></div>' +
+    '</div>' +
+    '<table><thead><tr><th style="width:24px">#</th><th>البيان</th><th style="width:44px">الكمية</th><th style="width:50px">الوحدة</th><th style="width:70px">سعر الوحدة</th><th style="width:78px">الإجمالي</th></tr></thead>' +
+    '<tbody>' + rows + '</tbody></table>' +
+    '<div class="d-tot"><table>' +
+    '<tr><td class="k">الإجمالي</td><td class="n">' + fmtN(sub) + '</td></tr>' +
+    (disc ? '<tr><td class="k">الخصم</td><td class="n">\u200E- ' + fmtN(disc) + '</td></tr>' : '') +
+    '<tr class="grand"><td class="k">الصافي</td><td class="n">' + fmtN(total) + '</td></tr>' +
+    '</table></div>' +
+    '<div class="d-words">' + esc(tafqitAmount(total)) + '</div>' +
+    (q.note ? '<div class="d-note">ملاحظات: ' + esc(q.note) + '</div>' : '') +
+    dFoot() + '</div>';
+}
+
+function pdfQuoteModel(q) {
+  var pr = party(q.partyId) || {};
+  var lines = docLines(q);
+  var sub = docSub(q), disc = num(q.discount), total = docTotal(q);
+  var rows = lines.map(function (l) {
+    var mat = l.materialId ? materialById(l.materialId) : null;
+    return [(l.desc || '') + (mat ? ' · ' + mat.code : ''), fmtQty(l.qty), l.unit || '', fmtN(l.price), fmtN(num(l.qty) * num(l.price))];
+  });
+  var totals = [['الإجمالي', fmtN(sub)]];
+  if (disc) totals.push(['الخصم', fmtN(disc)]);
+  totals.push(['الصافي', fmtN(total)]);
+  return {
+    company: pdfCompany(),
+    docTitle: 'عرض سعر',
+    no: q.no, date: fmtDate(q.date),
+    warehouse: quoteStoreLine(q),
+    warning: 'عرض سعر وليس فاتورة — الأسعار سارية' + (q.validUntil ? ' حتى ' + fmtDate(q.validUntil) : '') + '.',
+    partyLabel: 'العميل',
+    party: { name: pr.name || '—', phone: pr.phone || '', address: pr.address || '' },
+    box2: { k: 'إجمالي العرض', v: money(total), sub: q.validUntil ? 'صالح حتى: ' + fmtDate(q.validUntil) : '' },
+    cols: PDF_COLS_QUOTE,
+    rows: rows,
+    totals: totals,
+    words: tafqitAmount(total),
+    note: q.note || '',
+    signs: [],
+    watermark: 'عرض سعر',
+    fileLabel: 'عرض سعر',
+    fileNameNo: q.no,
+    fileNameParty: pr.name || ''
+  };
 }
 
 /* ---------- printing ---------- */
@@ -1726,6 +1985,7 @@ function docHTML(d) {
     '<div class="d-title"><b>' + (isInv ? 'فاتورة بيع' : 'أمر توريد') + '</b>' +
     '<span>رقم: ' + d.no + '</span><span>التاريخ: ' + fmtDate(d.date) + '</span></div>' +
     (d.proformaId ? '<div class="d-range">مصدر المستند: أمر تشغيل مبدئي #' + esc(d.proformaNo || '') + '</div>' : '') +
+    (d.quoteNo ? '<div class="d-range">مصدر المستند: عرض سعر #' + esc(d.quoteNo) + '</div>' : '') +
     '<div class="d-parties">' +
     '<div class="d-box"><div class="k">' + (isInv ? 'العميل' : 'المورد') + '</div><div class="v">' + esc(p ? p.name : '—') + '</div>' +
     (p && p.phone ? '<div>ت: ' + esc(p.phone) + '</div>' : '') +
@@ -2466,6 +2726,15 @@ function setLineMaterial(i, id) {
   l.materialId = m.id;
   if (!String(l.desc || '').trim()) l.desc = m.name;
   if (!num(l.price) && num(m.cost)) l.price = num(m.cost);
+  if (draft.kind === 'quote') {
+    if (!draft.warehouse && m.group) draft.warehouse = m.group;
+    if (!l.unit && m.unit) l.unit = m.unit;
+    var mc = String(m.code || '').trim();
+    if (mc) {
+      var have = String(draft.warehouseCode || '').split(/[،,]/).map(function (x) { return x.trim(); }).filter(Boolean);
+      if (have.indexOf(mc) < 0) { have.push(mc); draft.warehouseCode = have.join('، '); }
+    }
+  }
   openDraftSheet();
   toast('اتربطت بخامة ' + m.code + ' · الحركة هتتسجل على المخزن');
 }
@@ -2990,6 +3259,13 @@ var PDF_COLS_DOC = [
   { label: 'الكمية × السعر', w: 96 },
   { label: 'الإجمالي', w: 86 }
 ];
+var PDF_COLS_QUOTE = [
+  { label: 'البيان', w: 0, wrap: true },
+  { label: 'الكمية', w: 40 },
+  { label: 'الوحدة', w: 46 },
+  { label: 'سعر الوحدة', w: 64 },
+  { label: 'الإجمالي', w: 64 }
+];
 var PDF_COLS_VOU = [
   { label: 'البيان', w: 0, wrap: true },
   { label: 'المبلغ', w: 104 }
@@ -3025,7 +3301,7 @@ function pdfDocModel(d) {
     company: pdfCompany(),
     docTitle: isInv ? 'فاتورة بيع' : 'أمر توريد',
     no: d.no, date: fmtDate(d.date),
-    sourceLine: d.proformaId ? 'مصدر المستند: أمر تشغيل مبدئي #' + (d.proformaNo || '') : '',
+    sourceLine: d.proformaId ? 'مصدر المستند: أمر تشغيل مبدئي #' + (d.proformaNo || '') : (d.quoteNo ? 'مصدر المستند: عرض سعر #' + d.quoteNo : ''),
     partyLabel: isInv ? 'العميل' : 'المورد',
     party: { name: p.name || '—', phone: p.phone || '', address: p.address || '' },
     box2: { k: 'إجمالي المستند', v: money(total), sub: 'المدفوع: ' + fmtN(paid) + '   ·   المتبقي: ' + fmtN(due) },
@@ -3229,6 +3505,10 @@ function pdfRender(pdf, m) {
     pdf.text(right, y - 9, T.source, m.sourceLine, { align: 'right', color: PDF_C.muted });
     y -= 14;
   }
+  if (m.warehouse) {
+    pdf.text(right, y - 9, T.source, m.warehouse, { align: 'right', color: PDF_C.muted });
+    y -= 14;
+  }
   if (m.warning) {
     var wl0 = pdfWrap(m.warning, usable - 16, T.warn);
     var wbH = Math.max(20, wl0.length * 12 + 8);
@@ -3393,6 +3673,7 @@ function pdfFileName(model) {
 function pdfBuildModel(kind, id, opt) {
   if (kind === 'doc') { var d = docById(id); return d ? pdfDocModel(d) : null; }
   if (kind === 'pro') { var p = proformaById(id); return p ? pdfProformaModel(p) : null; }
+  if (kind === 'quote') { var qq = quoteById(id); return qq ? pdfQuoteModel(qq) : null; }
   if (kind === 'voucher') { var v = voucherById(id); return v ? pdfVoucherModel(v) : null; }
   if (kind === 'stmt') return pdfStatementModel(id, opt);
   if (kind === 'card') return pdfCardModel(id);
@@ -3800,7 +4081,7 @@ function cloudStateEmpty() {
   return n === 0;
 }
 
-var CLOUD_COLLS = ['parties', 'items', 'invoices', 'vouchers', 'expenses', 'proformas', 'materials', 'matMoves', 'employees', 'empMoves'];
+var CLOUD_COLLS = ['parties', 'items', 'invoices', 'vouchers', 'expenses', 'proformas', 'quotes', 'materials', 'matMoves', 'employees', 'empMoves'];
 
 /* المشروع جاهز جوه التطبيق: مفيش لينك ولا مفتاح يتلزق على الموبايل.
    لو حبيت مشروع تاني، «تغيير المشروع» بيحفظ واحد على الجهاز وهو اللي بيكسب. */
@@ -4282,6 +4563,7 @@ function handleAct(act, ds) {
     case 'dismiss-onboard': state.meta.onboarded = true; save(); break;
 
     case 'new-doc': closeSheet(); sheetDoc(null, ds.kind, ds.party || ''); break;
+    case 'new-quote': closeSheet(); sheetDoc(null, 'quote', ds.party || ''); break;
     case 'new-voucher': closeSheet(); sheetVoucher(null, ds.kind, ds.party || ''); break;
     case 'new-expense': closeSheet(); sheetExpense(null); break;
     case 'new-party': closeSheet(); sheetParty(null, ds.kind || 'customer'); break;
@@ -4355,6 +4637,14 @@ function handleAct(act, ds) {
     case 'del-mv': delMatMove(ds.id); break;
     case 'mat-card': printNow(matCardHTML(ds.id), 'كارت صنف'); break;
     case 'pdf-doc': pdfShare('doc', ds.id); break;
+    case 'pdf-quote': pdfShare('quote', ds.id); break;
+    case 'print-quote': var qq = quoteById(ds.id); printNow(quoteHTML(qq), 'عرض سعر ' + qq.no); break;
+    case 'open-quote': sheetQuoteDetail(ds.id); break;
+    case 'edit-quote': sheetDoc(ds.id, 'quote'); break;
+    case 'save-quote': saveQuote(); break;
+    case 'del-quote': delQuote(ds.id); break;
+    case 'quote-to-invoice': sheetQuoteToInvoice(ds.id); break;
+    case 'do-quote-invoice': doQuoteToInvoice(ds.id); break;
     case 'pdf-pro': pdfShare('pro', ds.id); break;
     case 'pdf-voucher': pdfShare('voucher', ds.id); break;
     case 'pdf-stmt': pdfShare('stmt', ds.id); break;
@@ -4467,6 +4757,11 @@ function saveDoc() {
       lines: lines, discount: disc, note: note, createdAt: nowISO()
     };
     state.invoices.push(d);
+    if (draft.quoteId) {
+      d.quoteId = draft.quoteId; d.quoteNo = draft.quoteNo || '';
+      var qsrc = quoteById(draft.quoteId);
+      if (qsrc) { qsrc.status = 'converted'; qsrc.invoiceId = d.id; qsrc.convertedAt = nowISO(); }
+    }
     applyDocStock(d);
     var paid = num($('#dPaid') ? $('#dPaid').value : 0);
     var total = docTotal(d);
