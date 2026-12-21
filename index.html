@@ -593,6 +593,21 @@ function stockOf(m) {
 function matValue(m) { return r2(stockOf(m) * num(m.cost)); }
 function stockValue() { return r2(state.materials.reduce(function (s, m) { return s + matValue(m); }, 0)); }
 function matLow(m) { return num(m.min) > 0 && stockOf(m) <= num(m.min); }
+/* ---------- آخر سعر وردت بيه (سعر الشراء) — مستقل تمامًا عن سعر البيع ---------- */
+function lastBuyInfo(m) {
+  if (!m) return null;
+  var hit = null;
+  matMovesOf(m.id).forEach(function (mv) {
+    if (mv.kind !== 'in') return;
+    if (!(num(mv.cost) > 0)) return;
+    hit = mv;
+  });
+  if (!hit) return null;
+  return { price: r2(num(hit.cost)), date: hit.date || '', docId: hit.docId || '', docKind: hit.docKind || '' };
+}
+function lastBuyCost(m) { var b = lastBuyInfo(m); return b ? b.price : 0; }
+function buyLabel(m) { var b = lastBuyCost(m); return b > 0 ? fmtN(b) : '—'; }
+function buySub(m) { var b = lastBuyInfo(m); if (!b) return 'لسه مفيش ورد'; return fmtDate(b.date) + (b.docKind === 'supply' ? ' · أمر توريد' : ' · إذن إضافة'); }
 function lowMats() { return state.materials.filter(matLow); }
 function nextMatCode() {
   var n = num(state.counters.material) + 1, guard = 0, code = 'M-' + (n < 100 ? ('00' + n).slice(-3) : String(n));
@@ -639,7 +654,7 @@ function applyDocStock(d) {
       qty: r2(q), cost: num(l.price), docId: d.id, docKind: d.kind, partyId: d.partyId,
       reason: '', note: '', voucherId: '', expenseId: '', createdAt: nowISO()
     });
-    if (d.kind === 'supply' && num(l.price) > 0) m.cost = r2(num(l.price));
+    /* 21-12-2026: سعر أمر التوريد بيتسجل سعر شراء في الحركة بس، ومش بيلمس سعر البيع m.cost */
     added++;
   });
   return added;
@@ -1844,6 +1859,7 @@ function docFormBody() {
     ? '<div class="hint">أمر التشغيل المبدئي مش فاتورة: العربون بيتسجل سند قبض على الخزنة وعلى حساب العميل، ولما تدوس «تم التسليم» بيتحول فاتورة بنفس البنود والعربون محسوب عليها.</div>'
     : (draft.editing ? '<div class="hint">لتسجيل دفعة على المستند ده استخدم زر «سداد» من صفحته.</div>'
       : '<div class="hint">لو سجّلت مدفوع، البرنامج هيعمل سند ' + (isInv ? 'قبض' : 'صرف') + ' على الخزنة ويخصمه من حساب ' + (isInv ? 'العميل' : 'المورد') + ' تلقائيًا.</div>');
+  if (draft.kind === 'supply') tailHint = '<div class="hint">سعر البند في أمر التوريد هو سعر الشراء: بيتحفظ كـ«آخر سعر وردت بيه» على الخامة، ومش بيغيّر سعر البيع في المخزن.</div>' + tailHint;
 
   var body =
     '<div class="two">' +
@@ -2938,7 +2954,7 @@ function buildReport(kind, from, to) {
       return '<tr><td class="c">' + esc(m.code) + '</td><td>' + esc(m.name) + '</td><td class="c">' + esc(m.group || '') + '</td>' +
         '<td class="c">' + esc(m.unit || '') + '</td><td class="n">' + fmtQty(q) + '</td><td class="n">' + fmtN(m.cost) + '</td><td class="n">' + fmtN(v) + '</td></tr>';
     }).join('');
-    var tblS = '<table><thead><tr><th style="width:58px">الكود</th><th>الخامة</th><th style="width:74px">القسم</th><th style="width:52px">الوحدة</th><th style="width:58px">الرصيد</th><th style="width:64px">السعر</th><th style="width:74px">القيمة</th></tr></thead><tbody>' +
+    var tblS = '<table><thead><tr><th style="width:58px">الكود</th><th>الخامة</th><th style="width:74px">القسم</th><th style="width:52px">الوحدة</th><th style="width:58px">الرصيد</th><th style="width:64px">سعر البيع</th><th style="width:74px">القيمة</th></tr></thead><tbody>' +
       (rowsS || '<tr><td colspan="7" class="c">مفيش خامات مسجلة</td></tr>') + '</tbody></table>';
     var sumS = '<div class="d-tot"><table><tr><td class="k">عدد الخامات</td><td class="n">' + mats.length + '</td></tr>' +
       '<tr><td class="k">خامات تحت حد الطلب</td><td class="n">' + tLow + '</td></tr>' +
@@ -3120,7 +3136,7 @@ function matRow(m) {
   var q = stockOf(m), low = matLow(m);
   return '<div class="row" data-act="open-mat" data-id="' + m.id + '">' +
     '<div class="row-main"><div class="row-t"><span class="mcode">' + esc(m.code) + '</span>' + esc(m.name) + '</div>' +
-    '<div class="row-s">' + esc(m.group || 'بدون قسم') + (m.unit ? ' · ' + esc(m.unit) : '') + (low ? ' · <span class="low">تحت الحد</span>' : '') + '</div></div>' +
+    '<div class="row-s">' + esc(m.group || 'بدون قسم') + (m.unit ? ' · ' + esc(m.unit) : '') + (lastBuyCost(m) > 0 ? ' · شراء ' + fmtN(lastBuyCost(m)) : '') + (low ? ' · <span class="low">تحت الحد</span>' : '') + '</div></div>' +
     '<div class="row-side"><div class="row-amt tnum' + (q < 0 ? ' out' : '') + '">' + fmtQty(q) + '</div>' +
     '<div class="row-s tnum">' + fmtN(matValue(m)) + '</div></div></div>';
 }
@@ -3188,10 +3204,11 @@ function sheetMaterial(id) {
     '<datalist id="matGroupsList">' + uniqList(MAT_GROUPS.concat(matGroups())).map(function (g) { return '<option value="' + esc(g) + '"></option>'; }).join('') + '</datalist>' +
     '<div class="three">' +
       '<div class="field"><label>الوحدة</label><input class="input" id="mUnit" list="unitsList" value="' + esc(m ? m.unit : '') + '" placeholder="كيلو"></div>' +
-      '<div class="field"><label>سعر الوحدة</label><input class="input tnum" id="mCost" inputmode="decimal" value="' + (m && num(m.cost) ? fmtN(m.cost) : '') + '" placeholder="0.00"></div>' +
+      '<div class="field"><label>سعر البيع</label><input class="input tnum" id="mCost" inputmode="decimal" value="' + (m && num(m.cost) ? fmtN(m.cost) : '') + '" placeholder="0.00"></div>' +
       '<div class="field"><label>حد الطلب</label><input class="input tnum" id="mMin" inputmode="decimal" value="' + (m && num(m.min) ? fmtN(m.min) : '') + '" placeholder="0"></div>' +
     '</div>' +
     '<datalist id="unitsList">' + UNITS.map(function (u) { return '<option value="' + esc(u) + '"></option>'; }).join('') + '</datalist>' +
+    '<div class="hint" style="margin:-2px 0 12px">سعر البيع هو اللي بيطلع في الفاتورة وقايمة الأسعار. آخر سعر وردت بيه: <b class="tnum">' + (m ? buyLabel(m) : '—') + '</b>' + (m && lastBuyCost(m) > 0 ? ' <span style="color:#8a9a92">(' + buySub(m) + ')</span>' : '') + ' — بيتحدّث لوحده من أوامر التوريد وأذون الإضافة، ومش بيغيّر سعر البيع.</div>' +
     '<div class="field"><label>رصيد افتتاحي</label><input class="input tnum" id="mOpening" inputmode="decimal" value="' + (m && num(m.opening) ? fmtN(m.opening) : '') + '" placeholder="0"></div>' +
     '<div class="field"><label>ملاحظات</label><input class="input" id="mNote" value="' + esc(m ? m.note : '') + '"></div>' +
     '<div class="hint">الكود بيتولد لوحده وبتقدر تغيّره. الرصيد الافتتاحي هو اللي عندك دلوقتي قبل أي حركة، والرصيد بعد كده بيتحسب من الإذونات والفواتير.</div>' +
@@ -3238,7 +3255,8 @@ function sheetMatDetail(id) {
     '<div class="lbl">' + esc(m.code) + (m.group ? ' · ' + esc(m.group) : '') + '</div>' +
     '<div class="amt tnum" style="font-size:25px">' + fmtQty(q) + ' <small>' + esc(m.unit || 'وحدة') + '</small></div>' +
     '<div class="sub"><span>القيمة <b class="tnum">' + fmtN(matValue(m)) + '</b></span>' +
-    '<span>سعر الوحدة <b class="tnum">' + fmtN(m.cost) + '</b></span>' +
+    '<span>سعر البيع <b class="tnum">' + fmtN(m.cost) + '</b></span>' +
+    '<span>آخر وردت بيه <b class="tnum">' + buyLabel(m) + '</b></span>' +
     (matLow(m) ? '<span>تحت الحد (' + fmtQty(m.min) + ')</span>' : '') + '</div></div>';
 
   body += '<div class="btn-row" style="margin-bottom:8px">' +
@@ -3286,7 +3304,7 @@ function sheetMatMove(materialId, kind, docId) {
       '<div class="field"><label>الكمية *</label><input class="input tnum" id="mvQty" inputmode="decimal" placeholder="0"></div>' +
     '</div>' +
     '<div class="two">' +
-      '<div class="field"><label>سعر الوحدة</label><input class="input tnum" id="mvPrice" inputmode="decimal" value="' + (cur && num(cur.cost) ? fmtN(cur.cost) : '') + '" placeholder="0.00"></div>' +
+      '<div class="field"><label>' + (isIn ? 'سعر الشراء' : 'سعر البيع') + '</label><input class="input tnum" id="mvPrice" inputmode="decimal" value="' + (cur ? (isIn ? (lastBuyCost(cur) > 0 ? fmtN(lastBuyCost(cur)) : '') : (num(cur.cost) ? fmtN(cur.cost) : '')) : '') + '" placeholder="0.00"></div>' +
       (isIn
         ? '<div class="field"><label>المورد</label><select class="select" id="mvParty">' + supOpts + '</select></div>'
         : '<div class="field"><label>السبب</label><select class="select" id="mvReason">' + MAT_REASONS.map(function (r) { return '<option>' + r + '</option>'; }).join('') + '</select></div>') +
@@ -3342,7 +3360,7 @@ function saveMatMove(kind) {
     var sup = $('#mvParty') ? $('#mvParty').value : '';
     mv.partyId = sup || '';
     mv.reason = 'توريد مواد';
-    if (price > 0) m.cost = price;
+    /* 21-12-2026: سعر الشراء بيتسجل في الحركة نفسها، ومش بيغيّر سعر البيع m.cost */
     if ($('#mvPay') && $('#mvPay').checked) {
       var amount = r2(qty * price);
       if (amount > 0) {
@@ -3410,7 +3428,7 @@ function sheetMatMoveDetail(id) {
     '<div class="amt tnum" style="font-size:25px">' + (isIn ? '+' : '−') + fmtQty(mv.qty) + ' <small>' + esc(m && m.unit ? m.unit : '') + '</small></div>' +
     '<div class="sub"><span>' + fmtDate(mv.date) + '</span><span>' + (m ? esc(m.code + ' · ' + m.name) : 'خامة محذوفة') + '</span></div></div>';
   body += '<div class="card"><div class="rows">' +
-    '<div class="row" style="cursor:default"><div class="row-main"><div class="row-t">سعر الوحدة</div></div><div class="row-side tnum">' + fmtN(mv.cost) + '</div></div>' +
+    '<div class="row" style="cursor:default"><div class="row-main"><div class="row-t">السعر</div></div><div class="row-side tnum">' + fmtN(mv.cost) + '</div></div>' +
     '<div class="row" style="cursor:default"><div class="row-main"><div class="row-t">القيمة</div></div><div class="row-side tnum">' + fmtN(r2(num(mv.qty) * num(mv.cost))) + '</div></div>' +
     (mv.docId ? '<div class="row" style="cursor:default"><div class="row-main"><div class="row-t">المستند</div></div><div class="row-side">' + esc((mv.docKind === 'invoice' ? 'فاتورة #' : 'أمر توريد #') + (docById(mv.docId) ? docById(mv.docId).no : '')) + '</div></div>' : '') +
     (mv.partyId ? '<div class="row" style="cursor:default"><div class="row-main"><div class="row-t">الحساب</div></div><div class="row-side">' + esc(partyName(mv.partyId)) + '</div></div>' : '') +
@@ -3433,11 +3451,14 @@ function pickListHTML() {
   }).sort(function (a, b) { return String(a.code || '').localeCompare(String(b.code || '')); });
   if (!list.length) return '<div class="empty"><b>' + (state.materials.length ? 'مفيش نتيجة' : 'مفيش خامات لسه') + '</b>' +
     (state.materials.length ? 'جرّب كود تاني' : 'ضيف خامات من تبويب المخزن الأول') + '</div>';
+  var isSup = !!(draft && draft.kind === 'supply');
   return '<div class="card" style="padding:6px 12px"><div class="rows">' + list.map(function (m) {
+    var pv = isSup ? lastBuyCost(m) : num(m.cost);
     return '<div class="row" data-act="line-mat-set" data-id="' + m.id + '">' +
       '<div class="row-main"><div class="row-t"><span class="mcode">' + esc(m.code) + '</span>' + esc(m.name) + '</div>' +
-      '<div class="row-s">' + esc(m.group || 'بدون قسم') + ' · رصيد ' + fmtQty(stockOf(m)) + ' ' + esc(m.unit || '') + '</div></div>' +
-      '<div class="row-side"><div class="row-amt tnum">' + fmtN(m.cost) + '</div></div></div>';
+      '<div class="row-s">' + esc(m.group || 'بدون قسم') + ' · رصيد ' + fmtQty(stockOf(m)) + ' ' + esc(m.unit || '') + (isSup && num(m.cost) ? ' · بيع ' + fmtN(m.cost) : '') + '</div></div>' +
+      '<div class="row-side"><div class="row-amt tnum">' + (pv > 0 ? fmtN(pv) : '—') + '</div>' +
+      '<div class="row-s">' + (isSup ? 'آخر شراء' : 'سعر البيع') + '</div></div></div>';
   }).join('') + '</div></div>';
 }
 
@@ -3465,7 +3486,7 @@ function matCardHTML(id) {
     '<div>' + esc(m.group || 'بدون قسم') + (m.unit ? ' · ' + esc(m.unit) : '') + '</div>' +
     (m.note ? '<div>' + esc(m.note) + '</div>' : '') + '</div>' +
     '<div class="d-box"><div class="k">الرصيد الحالي</div><div class="v">' + fmtQty(q) + ' ' + esc(m.unit || '') + '</div>' +
-    '<div>سعر الوحدة: ' + fmtN(m.cost) + ' &nbsp;·&nbsp; القيمة: ' + fmtN(matValue(m)) + '</div></div>' +
+    '<div>سعر البيع: ' + fmtN(m.cost) + ' &nbsp;·&nbsp; آخر سعر وردت بيه: ' + buyLabel(m) + ' &nbsp;·&nbsp; القيمة: ' + fmtN(matValue(m)) + '</div></div>' +
     '</div>' +
     '<table><thead><tr><th style="width:70px">التاريخ</th><th>البيان</th><th style="width:64px">وارد</th><th style="width:64px">منصرف</th><th style="width:74px">الرصيد</th></tr></thead>' +
     '<tbody>' + (rows || '<tr><td colspan="5" class="c">مفيش حركات</td></tr>') + '</tbody></table>' +
@@ -3496,7 +3517,8 @@ function setLineMaterial(i, id) {
   if (!m) return;
   l.materialId = m.id;
   if (!String(l.desc || '').trim()) l.desc = m.name;
-  if (!num(l.price) && num(m.cost)) l.price = num(m.cost);
+  var basePrice = draft.kind === 'supply' ? lastBuyCost(m) : num(m.cost);
+  if (!num(l.price) && num(basePrice)) l.price = num(basePrice);
   if (draft.kind === 'quote') {
     if (!draft.warehouse && m.group) draft.warehouse = m.group;
     if (!l.unit && m.unit) l.unit = m.unit;
@@ -4199,7 +4221,7 @@ function pdfCardModel(mid) {
     partyLabel: 'الخامة',
     noPhoneLabel: true,
     party: { name: m.name, phone: (m.group || '') + (m.unit ? ' · ' + m.unit : ''), address: m.note || '' },
-    box2: { k: 'الرصيد الحالي', v: fmtQty(q) + ' ' + (m.unit || ''), sub: 'سعر الوحدة: ' + fmtN(m.cost) + '   ·   القيمة: ' + fmtN(matValue(m)) },
+    box2: { k: 'الرصيد الحالي', v: fmtQty(q) + ' ' + (m.unit || ''), sub: 'سعر البيع: ' + fmtN(m.cost) + '   ·   آخر سعر وردت بيه: ' + buyLabel(m) + '   ·   القيمة: ' + fmtN(matValue(m)) },
     cols: PDF_COLS_CARD,
     rows: rows.length ? rows : [['مفيش حركات', '', '', '']],
     totals: [['إجمالي الوارد', fmtQty(tIn)], ['إجمالي المنصرف', fmtQty(tOut)], ['الرصيد', fmtQty(q)]],
@@ -6710,7 +6732,7 @@ window.__alsamirSupplies = {
   save: save, render: render, ui: ui, handleAct: handleAct,
   partyBalance: partyBalance, cashBalance: cashBalance, docTotal: docTotal, docPaid: docPaid, docDue: docDue,
   docDelta: docDelta, voucherDelta: voucherDelta,
-  stockOf: stockOf, stockValue: stockValue, matValue: matValue, matLedger: matLedger,
+  stockOf: stockOf, stockValue: stockValue, matValue: matValue, matLedger: matLedger, lastBuyCost: lastBuyCost, lastBuyInfo: lastBuyInfo,
   proformaDeposits: proformaDeposits, proformaState: proformaState, openProformas: openProformas,
   backupJSON: backupJSON, backupName: backupName, backupKind: backupKind,
   restore: function (obj) { state = mergeState(obj && obj.data ? obj.data : obj); save(); },
