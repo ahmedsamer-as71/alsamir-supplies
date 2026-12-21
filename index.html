@@ -672,8 +672,22 @@ function docPaid(d) {
 }
 function docDue(d) { return r2(docTotal(d) - docPaid(d)); }
 
+/* 21-12-2026: المستند بيفضل على جانبه الصح جوه الحساب المربوط.
+   لو الـpartyId اتحوّل بالغلط للجانب التاني (عميل بدل مورد أو العكس)، البرنامج
+   بيحسبه وبيعرضه على الجانب اللي المستند بيخصه. مفيش أي بيانات بتتغير. */
+function sidePartyIdFor(kind, pid) {
+  var p = party(pid);
+  if (!p) return pid;
+  var want = (kind === 'supply') ? 'supplier' : 'customer';
+  if (p.kind === want) return p.id;
+  var t = partyTwin(p);
+  if (t && t.kind === want) return t.id;
+  return p.id;
+}
+function docSidePartyId(d) { return sidePartyIdFor(d && d.kind, d && d.partyId); }
+
 function docDelta(d) {
-  var p = party(d.partyId);
+  var p = party(docSidePartyId(d));
   var t = docTotal(d);
   if (!p) return 0;
   if (d.kind === 'invoice') return p.kind === 'customer' ? t : -t;
@@ -690,7 +704,7 @@ function voucherDelta(v) {
 function partyBalance(id) {
   var p = party(id); if (!p) return 0;
   var b = num(p.opening);
-  state.invoices.forEach(function (d) { if (d.partyId === id) b += docDelta(d); });
+  state.invoices.forEach(function (d) { if (docSidePartyId(d) === id) b += docDelta(d); });
   state.vouchers.forEach(function (v) { if (v.partyId === id) b += voucherDelta(v); });
   return r2(b);
 }
@@ -702,7 +716,7 @@ function ledger(id) {
     out.push({ date: p.openingDate || todayStr(), ts: '0', label: 'رصيد افتتاحي', sub: '', delta: num(p.opening), ref: '', id: '' });
   }
   state.invoices.forEach(function (d) {
-    if (d.partyId !== id) return;
+    if (docSidePartyId(d) !== id) return;
     out.push({
       date: d.date, ts: d.createdAt || '', label: (d.kind === 'invoice' ? 'فاتورة' : 'أمر توريد') + ' رقم ' + d.no,
       sub: 'الإجمالي ' + money(docTotal(d)), delta: docDelta(d), ref: 'doc', id: d.id, kind: d.kind
@@ -1845,8 +1859,9 @@ function docFormBody() {
   var isInv = draft.kind === 'invoice';
   var wantCust = draft.kind !== 'supply';
   var parties = state.parties.filter(function (p) { return p.kind === (wantCust ? 'customer' : 'supplier'); });
+  var selPid = sidePartyIdFor(draft.kind, draft.partyId);
   var opts = '<option value="">— اختر ' + (wantCust ? 'العميل' : 'المورد') + ' —</option>' + parties.map(function (p) {
-    return '<option value="' + p.id + '"' + (draft.partyId === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>';
+    return '<option value="' + p.id + '"' + (selPid === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>';
   }).join('');
   var dl = '';
   var linesHidden = !!(isQuote && draft.lines && draft.lines.length > 12 && !draft.linesOpen);
@@ -1905,6 +1920,17 @@ function openDraftSheet() {
   updateDocTotals();
 }
 function sheetDoc(id, kind, partyId) {
+  /* 21-12-2026: «تعديل» كان بيفتح المستند كفاتورة بيع مهما كان نوعه، فكان بيختار
+     من قايمة العملاء ويحفظ — وأمر التوريد كان بيتحوّل لحساب العميل ويختفي من
+     صفحة المورد. دلوقتي النوع بيتقرا من المستند نفسه. */
+  if (id && !kind) {
+    var k0 = docById(id) || proformaById(id);
+    if (k0 && k0.kind) kind = k0.kind;
+  }
+  if (id) {
+    var chk = kind === 'proforma' ? proformaById(id) : docById(id);
+    if (!chk) { toast('المستند مش موجود'); return; }
+  }
   newDraft(kind, id);
   if (partyId && !draft.id) draft.partyId = partyId;
   openDraftSheet();
@@ -2144,14 +2170,15 @@ function sheetItem(id) {
 /* ---------- details ---------- */
 function sheetDocDetail(id) {
   var d = docById(id); if (!d) return;
-  var p = party(d.partyId);
+  var pid = docSidePartyId(d);
+  var p = party(pid);
   var total = docTotal(d), paid = docPaid(d), due = docDue(d);
   var isInv = d.kind === 'invoice';
   var body = '';
   body += '<div class="card"><div class="card-h"><h3>' + (isInv ? 'فاتورة بيع' : 'أمر توريد') + ' #' + d.no + '</h3>' +
     '<span class="badge">' + fmtDate(d.date) + '</span></div>' +
-    '<div class="row" style="border:0;padding:2px 0" data-act="open-party" data-id="' + d.partyId + '">' +
-    '<div class="row-main"><div class="row-t">' + esc(partyName(d.partyId)) + '</div>' +
+    '<div class="row" style="border:0;padding:2px 0" data-act="open-party" data-id="' + pid + '">' +
+    '<div class="row-main"><div class="row-t">' + esc(partyName(pid)) + '</div>' +
     '<div class="row-s">' + (p && p.phone ? esc(p.phone) : (isInv ? 'عميل' : 'مورد')) + '</div></div>' +
     '<div class="row-side muted" style="font-size:18px">‹</div></div>' +
     (d.note ? '<div class="hint">' + esc(d.note) + '</div>' : '') +
@@ -5384,7 +5411,7 @@ function handleAct(act, ds) {
       if (ds.ref === 'voucher') sheetVoucherDetail(ds.id);
       else if (ds.ref === 'expense') sheetExpense(ds.id);
       break;
-    case 'edit-doc': sheetDoc(ds.id); break;
+    case 'edit-doc': sheetDoc(ds.id, ds.kind || ''); break;
     case 'edit-party': sheetParty(ds.id); break;
     case 'edit-voucher': sheetVoucher(ds.id); break;
     case 'edit-item': sheetItem(ds.id); break;
@@ -5580,6 +5607,9 @@ function saveDoc() {
   if (!draft) return;
   var partyId = $('#dParty').value;
   if (!partyId) { toast('اختار ' + (draft.kind === 'invoice' ? 'العميل' : 'المورد')); return; }
+  /* 21-12-2026: أمر التوريد بيتسجل على حساب المورد، والفاتورة على حساب العميل،
+     حتى لو الحساب مربوط والاسمين زي بعض. */
+  partyId = sidePartyIdFor(draft.kind, partyId);
   var lines = draft.lines.map(function (l) { return { desc: String(l.desc || '').trim(), qty: num(l.qty), price: num(l.price), materialId: l.materialId || '' }; })
     .filter(function (l) { return l.desc || l.price; });
   if (!lines.length) { toast('ضيف بند واحد على الأقل'); return; }
