@@ -471,7 +471,7 @@ var state = null, storeOk = true, lastDocHTML = '';
 var ui = {
   screen: 'home', docTab: 'invoice', accTab: 'customer', cashFilter: 'all',
   docQ: '', accQ: '', cashFrom: '', cashTo: '', docKind: 'invoice',
-  matQ: '', matGroup: 'all', bkHidden: false
+  matQ: '', matGroup: 'all', bkHidden: false, cstmtFrom: '', cstmtTo: ''
 };
 
 function emptyState() {
@@ -678,14 +678,14 @@ function ledger(id) {
     if (d.partyId !== id) return;
     out.push({
       date: d.date, ts: d.createdAt || '', label: (d.kind === 'invoice' ? 'فاتورة' : 'أمر توريد') + ' رقم ' + d.no,
-      sub: 'الإجمالي ' + money(docTotal(d)), delta: docDelta(d), ref: 'doc', id: d.id
+      sub: 'الإجمالي ' + money(docTotal(d)), delta: docDelta(d), ref: 'doc', id: d.id, kind: d.kind
     });
   });
   state.vouchers.forEach(function (v) {
     if (v.partyId !== id) return;
     out.push({
       date: v.date, ts: v.createdAt || '', label: (v.kind === 'in' ? 'سند قبض' : 'سند صرف') + ' رقم ' + v.no,
-      sub: (v.method || '') + (v.note ? ' - ' + v.note : ''), delta: voucherDelta(v), ref: 'voucher', id: v.id
+      sub: (v.method || '') + (v.note ? ' - ' + v.note : ''), delta: voucherDelta(v), ref: 'voucher', id: v.id, kind: v.kind
     });
   });
   out.sort(function (a, b) {
@@ -739,6 +739,340 @@ function totalsByParty(kind) {
     if (b > 0) owed += b; else adv += -b;
   });
   return { owed: r2(owed), adv: r2(adv) };
+}
+
+/* ================= العميل مورد كمان (21-12-2026) =================
+   قايمة العملاء وقايمة الموردين مش بتتدمج: الدمج هيلخبط الفواتير والأرصدة
+   اللي موجودة. بدلها الحساب بيتعلّم «مورد كمان» ويتعمل له حساب تاني مربوط بيه.
+   كل مستند بيتسجل على الجانبه: البيع على العميل، والتوريد على المورد،
+   وكشف حساب موحّد بيجمع الاتنين ويورّي الصافي. مفيش أي بيانات قديمة بتتغير. */
+
+function partyNormKey(s) {
+  return String(s || '')
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
+    .replace(/[إأآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[^0-9A-Za-z\u0621-\u064A]+/g, '')
+    .toLowerCase();
+}
+function partyTwin(p) {
+  if (!p || !p.linkedId) return null;
+  var t = party(p.linkedId);
+  if (!t || t.id === p.id || t.kind === p.kind) return null;
+  return t;
+}
+function partyIsLinked(p) { return !!partyTwin(p); }
+function partyLinkTag(p) {
+  if (!partyIsLinked(p)) return '';
+  return ' <span class="badge">' + (p.kind === 'customer' ? 'مورد كمان' : 'عميل كمان') + '</span>';
+}
+function partyCustomerSide(p) {
+  if (!p) return null;
+  if (p.kind === 'customer') return p;
+  var t = partyTwin(p);
+  return t && t.kind === 'customer' ? t : null;
+}
+function partySupplierSide(p) {
+  if (!p) return null;
+  if (p.kind === 'supplier') return p;
+  var t = partyTwin(p);
+  return t && t.kind === 'supplier' ? t : null;
+}
+/* صافي الحساب = اللي عليه ليك (جانب العميل) ناقص اللي ليه عندك (جانب المورد) */
+function combinedBalance(pid) {
+  var p = party(pid); if (!p) return 0;
+  var c = partyCustomerSide(p), s = partySupplierSide(p);
+  return r2((c ? partyBalance(c.id) : 0) - (s ? partyBalance(s.id) : 0));
+}
+function combinedBalText(net) {
+  if (net > 0) return 'الصافي ليك عنده';
+  if (net < 0) return 'الصافي ليه عندك';
+  return 'الحساب مظبوط';
+}
+function sideBalText(p, b) {
+  var isC = p.kind === 'customer';
+  if (b > 0) return (isC ? 'عليه ' : 'له ') + money(b);
+  if (b < 0) return (isC ? 'له ' : 'عليه ') + money(-b);
+  return 'مظبوط';
+}
+
+/* كل حركات الجانبين في كشف واحد. الإشارة هنا للصافي:
+   + يعني بيزيد اللي عليه ليك، - يعني بيزيد اللي ليه عندك. */
+function combinedLedger(pid) {
+  var p = party(pid); if (!p) return [];
+  var c = partyCustomerSide(p), s = partySupplierSide(p);
+  var out = [];
+  if (c) ledger(c.id).forEach(function (e) {
+    out.push({ date: e.date, ts: e.ts, side: 'c', label: e.label, sub: e.sub, delta: e.delta, kind: e.kind || '', ref: e.ref, id: e.id });
+  });
+  if (s) ledger(s.id).forEach(function (e) {
+    out.push({ date: e.date, ts: e.ts, side: 's', label: e.label, sub: e.sub, delta: r2(-e.delta), kind: e.kind || '', ref: e.ref, id: e.id });
+  });
+  out.sort(function (a, b) {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    if (a.ts !== b.ts) return a.ts < b.ts ? -1 : 1;
+    return 0;
+  });
+  var run = 0;
+  out.forEach(function (e) { run = r2(run + e.delta); e.bal = run; });
+  return out;
+}
+
+function combinedStmtCalc(pid, from, to) {
+  var p = party(pid); if (!p) return null;
+  var c = partyCustomerSide(p), s = partySupplierSide(p);
+  from = from || ''; to = to || '';
+  var all = combinedLedger(pid), opening = 0, rows = [];
+  all.forEach(function (e) {
+    if (!e.ref) { opening = r2(opening + e.delta); return; }
+    if (from && e.date < from) { opening = r2(opening + e.delta); return; }
+    if (to && e.date > to) return;
+    rows.push(e);
+  });
+  var run = r2(opening), sales = 0, sup = 0, recv = 0, paid = 0;
+  rows.forEach(function (e) {
+    if (e.kind === 'invoice') sales += e.delta;
+    else if (e.kind === 'supply') sup += -e.delta;
+    else if (e.kind === 'in') recv += -e.delta;
+    else if (e.kind === 'out') paid += e.delta;
+    run = r2(run + e.delta);
+    e.bal = run;
+  });
+  var closing = r2(run);
+  var cb = c ? partyBalance(c.id) : 0, sb = s ? partyBalance(s.id) : 0;
+  return {
+    p: p, c: c, s: s, from: from, to: to, rows: rows,
+    opening: r2(opening), closing: closing, count: rows.length,
+    sales: r2(sales), sup: r2(sup), recv: r2(recv), paid: r2(paid),
+    custBal: r2(cb), supBal: r2(sb), net: r2(cb - sb),
+    hasRange: !!(from || to), showOpening: r2(opening) !== 0,
+    balSub: combinedBalText(closing),
+    periodText: (!from && !to) ? 'كل الحركات حتى ' + fmtDate(todayStr())
+      : (from && to ? 'من ' + fmtDate(from) + ' إلى ' + fmtDate(to)
+        : from ? 'من ' + fmtDate(from) + ' لحد ' + fmtDate(todayStr())
+          : 'من الأول لحد ' + fmtDate(to))
+  };
+}
+function combinedRowLabel(e) {
+  var lab = e.label;
+  /* المورد بيقول «سند دفع»، والبرنامج بيسمّيه «سند صرف» — نفس المستند */
+  if (e.side === 's' && lab.indexOf('سند صرف') === 0) lab = 'سند دفع' + lab.slice('سند صرف'.length);
+  return lab + ' · ' + (e.side === 'c' ? 'عميل' : 'مورد');
+}
+
+/* ---------- الربط وفك الربط ---------- */
+function linkParties(pid, otherId, auto) {
+  var p = party(pid), o = party(otherId);
+  if (!p || !o || p.id === o.id || p.kind === o.kind) { toast('مش هينفع الربط ده'); return; }
+  p.linkedId = o.id;
+  o.linkedId = p.id;
+  if (auto) o.autoLinked = 1;
+  save();
+  toast('تم الربط');
+  sheetPartyDetail(pid);
+}
+function createLinkedTwin(pid) {
+  var p = party(pid); if (!p) return;
+  var kind = p.kind === 'customer' ? 'supplier' : 'customer';
+  var np = {
+    id: uid('p'), kind: kind, name: p.name, phone: p.phone || '', address: p.address || '',
+    opening: 0, openingDate: todayStr(), note: '', linkedId: p.id, autoLinked: 1, createdAt: nowISO()
+  };
+  state.parties.push(np);
+  p.linkedId = np.id;
+  save();
+  toast(kind === 'supplier' ? 'تم — بقى مورد كمان' : 'تم — بقى عميل كمان');
+  sheetPartyDetail(pid);
+}
+function unlinkParties(pid) {
+  var p = party(pid); if (!p) return;
+  var t = partyTwin(p); if (!t) return;
+  if (!confirm('فك الربط؟\nالمستندات والأرصدة هتفضل زي ما هي، بس كل حساب هيبقى لوحده تاني.')) return;
+  var used = state.invoices.some(function (d) { return d.partyId === t.id; }) ||
+    state.vouchers.some(function (v) { return v.partyId === t.id; }) || num(t.opening) !== 0;
+  p.linkedId = '';
+  t.linkedId = '';
+  if (t.autoLinked && !used) {
+    state.parties = state.parties.filter(function (x) { return x.id !== t.id; });
+    toast('تم فك الربط وحذف الحساب الفاضي');
+  } else {
+    t.autoLinked = 0;
+    toast('تم فك الربط');
+  }
+  save();
+  sheetPartyDetail(pid);
+}
+
+function sheetPartyLink(pid) {
+  var p = party(pid); if (!p) return;
+  var isC = p.kind === 'customer';
+  var otherKind = isC ? 'supplier' : 'customer';
+  var otherWord = isC ? 'مورد' : 'عميل';
+  var t = partyTwin(p);
+  var body = '';
+
+  if (t) {
+    var tb = partyBalance(t.id);
+    body += '<div class="card"><div class="card-h"><h3>' + (isC ? 'مورد كمان' : 'عميل كمان') + '</h3><span class="badge">مربوط</span></div>' +
+      '<div class="rows"><div class="row" data-act="open-party" data-id="' + t.id + '">' +
+      '<div class="row-main"><div class="row-t">' + esc(t.name) + '</div><div class="row-s">حساب ' + otherWord + ' مربوط · ' + esc(sideBalText(t, tb)) + '</div></div>' +
+      '<div class="row-side muted">‹</div></div></div>' +
+      '<div class="hint">الربط مش بيغيّر أي مستند ولا رصيد: كل مستند بيتسجل على جانبه، والكشف الموحّد بيجمع الاتنين.</div>' +
+      '<div style="margin-top:10px"><button class="btn sm ghost block" data-act="cstmt-open" data-id="' + p.id + '">كشف حساب موحّد</button></div>' +
+      '<div style="margin-top:8px"><button class="btn sm danger block" data-act="do-unlink" data-id="' + p.id + '">فك الربط</button></div></div>';
+    openSheet((isC ? 'مورد كمان' : 'عميل كمان') + ' — ' + p.name, body, '');
+    return;
+  }
+
+  var key = partyNormKey(p.name), ph = String(p.phone || '').replace(/\D/g, '');
+  var cands = state.parties.filter(function (x) {
+    if (x.kind !== otherKind || x.linkedId) return false;
+    if (ph && String(x.phone || '').replace(/\D/g, '') === ph) return true;
+    return key && partyNormKey(x.name) === key;
+  });
+  if (cands.length) {
+    body += '<div class="card"><div class="card-h"><h3>حساب ' + otherWord + ' موجود بنفس الاسم أو التليفون</h3></div>' +
+      '<div class="rows">' + cands.map(function (x) {
+        var b = partyBalance(x.id);
+        return '<div class="row" data-act="do-link" data-id="' + p.id + '" data-other="' + x.id + '">' +
+          '<div class="row-main"><div class="row-t">' + esc(x.name) + '</div>' +
+          '<div class="row-s">' + esc(x.phone || ('حساب ' + otherWord)) + ' · ' + esc(sideBalText(x, b)) + '</div></div>' +
+          '<div class="row-side"><span class="badge">اربط</span></div></div>';
+      }).join('') + '</div>' +
+      '<div class="hint">لو ده نفس الشخص، اربط بيه ومش هيتعمل حساب جديد.</div></div>';
+  }
+  body += '<div class="card"><div class="card-h"><h3>حساب ' + otherWord + ' جديد مربوط</h3></div>' +
+    '<div class="hint">هنعمل حساب ' + otherWord + ' جديد بنفس الاسم والتليفون، مربوط بالحساب ده، ورصيده بيبدأ من صفر. ' +
+    'أرصدة الحساب الحالي ومستنداته مش هتتغير.</div>' +
+    '<div style="margin-top:10px"><button class="btn block" data-act="do-link-new" data-id="' + p.id + '">أنشئ حساب ' + otherWord + ' جديد مربوط</button></div></div>';
+  openSheet((isC ? 'مورد كمان' : 'عميل كمان') + ' — ' + p.name, body, '');
+}
+
+/* ---------- كشف الحساب الموحّد ---------- */
+function sheetCombined(pid) {
+  var m = combinedStmtCalc(pid, ui.cstmtFrom, ui.cstmtTo);
+  if (!m) return;
+  var p = m.p;
+  var body = '<div class="hero" style="margin-bottom:12px"><div class="lbl">صافي الحساب' + (m.hasRange ? ' للفترة' : '') + '</div>' +
+    '<div class="amt tnum" style="font-size:24px">' + fmtN(Math.abs(m.closing)) + ' <small>ج.م</small></div>' +
+    '<div class="sub"><span>' + esc(m.balSub) + '</span><span>' + esc(m.periodText) + '</span></div></div>';
+
+  body += '<div class="card"><div class="card-h"><h3>الحسابين</h3></div><div class="rows">' +
+    (m.c ? '<div class="row" data-act="open-party" data-id="' + m.c.id + '"><div class="row-main">' +
+      '<div class="row-t">حساب العميل</div><div class="row-s">' + esc(m.c.name) + ' · فواتير بيع وسندات قبض</div></div>' +
+      '<div class="row-side"><div class="row-amt tnum">' + esc(sideBalText(m.c, m.custBal)) + '</div></div></div>' : '') +
+    (m.s ? '<div class="row" data-act="open-party" data-id="' + m.s.id + '"><div class="row-main">' +
+      '<div class="row-t">حساب المورد</div><div class="row-s">' + esc(m.s.name) + ' · أوامر توريد وسندات دفع</div></div>' +
+      '<div class="row-side"><div class="row-amt tnum">' + esc(sideBalText(m.s, m.supBal)) + '</div></div></div>' : '') +
+    '<div class="row" style="cursor:default;border-bottom:0"><div class="row-main">' +
+    '<div class="row-t" style="font-weight:800">الصافي</div><div class="row-s">اللي عليه ليك ناقص اللي ليه عندك</div></div>' +
+    '<div class="row-side"><div class="row-amt tnum" style="font-weight:800">' + fmtN(Math.abs(m.net)) + '</div></div></div>' +
+    '</div></div>';
+
+  body += '<div class="card"><div class="card-h"><h3>الفترة</h3>' +
+    (m.hasRange ? '<button class="link" data-act="cstmt-all" data-id="' + p.id + '">كل الحركات</button>' : '') + '</div>' +
+    '<div class="two"><div class="field"><label>من تاريخ</label><input class="input" type="date" id="csFrom" value="' + esc(m.from) + '"></div>' +
+    '<div class="field"><label>إلى تاريخ</label><input class="input" type="date" id="csTo" value="' + esc(m.to) + '"></div></div>' +
+    '<button class="btn sm block ghost" data-act="cstmt-apply" data-id="' + p.id + '">اعرض الفترة</button>' +
+    '<div class="hint">سيبهم فاضيين لو عايز الكشف كله من أول حركة.</div></div>';
+
+  body += '<div class="card"><div class="card-h"><h3>الإجمالي</h3><span class="muted" style="font-size:12px">' + m.count + ' حركة</span></div>' +
+    '<div class="rows">' +
+    (m.showOpening ? stmtTotRow('رصيد سابق', fmtN(m.opening)) : '') +
+    stmtTotRow('إجمالي فواتير البيع', fmtN(m.sales)) +
+    stmtTotRow('إجمالي المقبوض منه', fmtN(m.recv)) +
+    stmtTotRow('إجمالي أوامر التوريد', fmtN(m.sup)) +
+    stmtTotRow('إجمالي المدفوع له', fmtN(m.paid)) +
+    stmtTotRow('صافي الحساب', fmtN(Math.abs(m.closing)), true) +
+    '</div></div>';
+
+  body += '<div class="card"><div class="card-h"><h3>الحركات</h3><span class="muted" style="font-size:12px">الاتنين مع بعض من الأقدم للأحدث</span></div>' +
+    (m.rows.length ? '<div class="rows">' + m.rows.map(function (e) {
+      return '<div class="row"><div class="row-main"><div class="row-t">' + esc(combinedRowLabel(e)) + '</div>' +
+        '<div class="row-s">' + fmtDate(e.date) + (e.sub ? ' · ' + esc(e.sub) : '') + '</div></div>' +
+        '<div class="row-side"><div class="row-amt tnum ' + (e.delta >= 0 ? '' : 'in') + '">' + (e.delta >= 0 ? '+' : '') + fmtN(e.delta) + '</div>' +
+        '<div class="row-s tnum">صافي ' + fmtN(e.bal) + '</div></div></div>';
+    }).join('') + '</div>' : '<div class="empty"><b>مفيش حركات في الفترة دي</b>جرّب توسّع الفترة</div>') + '</div>';
+
+  openSheet('كشف حساب موحّد — ' + p.name, body,
+    '<button class="btn block" data-act="cstmt-pdf" data-id="' + p.id + '">PDF — ابعته واتساب</button>' +
+    '<div class="btn-row" style="margin-top:8px"><button class="btn sm block ghost" data-act="cstmt-print" data-id="' + p.id + '">طباعة</button></div>');
+}
+
+/* نسخة الطباعة / PDF بتاعة الكشف الموحّد */
+function combinedStmtHTML(pid, from, to) {
+  var m = combinedStmtCalc(pid, from, to);
+  if (!m) return '';
+  var rows = '';
+  if (m.showOpening) {
+    rows += '<tr><td class="c">—</td><td>رصيد سابق</td><td class="n">' + (m.opening > 0 ? fmtN(m.opening) : '') +
+      '</td><td class="n">' + (m.opening < 0 ? fmtN(-m.opening) : '') + '</td><td class="n">' + fmtN(m.opening) + '</td></tr>';
+  }
+  rows += m.rows.map(function (e) {
+    return '<tr><td class="c">' + fmtDate(e.date) + '</td><td>' + esc(combinedRowLabel(e)) + (e.sub ? ' - ' + esc(e.sub) : '') + '</td>' +
+      '<td class="n">' + (e.delta > 0 ? fmtN(e.delta) : '') + '</td>' +
+      '<td class="n">' + (e.delta < 0 ? fmtN(-e.delta) : '') + '</td>' +
+      '<td class="n">' + fmtN(e.bal) + '</td></tr>';
+  }).join('');
+  var tot = '<div class="d-tot"><table>' +
+    (m.showOpening ? '<tr><td class="k">رصيد سابق</td><td class="n">' + fmtN(m.opening) + '</td></tr>' : '') +
+    '<tr><td class="k">إجمالي فواتير البيع</td><td class="n">' + fmtN(m.sales) + '</td></tr>' +
+    '<tr><td class="k">إجمالي المقبوض منه</td><td class="n">' + fmtN(m.recv) + '</td></tr>' +
+    '<tr><td class="k">إجمالي أوامر التوريد</td><td class="n">' + fmtN(m.sup) + '</td></tr>' +
+    '<tr><td class="k">إجمالي المدفوع له</td><td class="n">' + fmtN(m.paid) + '</td></tr>' +
+    '<tr class="grand"><td class="k">صافي الحساب</td><td class="n">' + fmtN(Math.abs(m.closing)) + '</td></tr>' +
+    '</table></div>';
+  return '<div class="doc">' + coHead() +
+    '<div class="d-title"><b>كشف حساب موحّد — عميل ومورد</b><span>' + esc(m.periodText) + '</span></div>' +
+    '<div class="d-parties"><div class="d-box"><div class="k">الحساب</div><div class="v">' + esc(m.p.name) + '</div>' +
+    (m.p.phone ? '<div>ت: ' + esc(m.p.phone) + '</div>' : '') + (m.p.address ? '<div>' + esc(m.p.address) + '</div>' : '') + '</div>' +
+    '<div class="d-box"><div class="k">صافي الحساب</div><div class="v" style="font-size:15px">' + money(Math.abs(m.closing)) + '</div>' +
+    '<div>' + esc(m.balSub) + '</div></div></div>' +
+    '<table><thead><tr><th style="width:70px">التاريخ</th><th>البيان</th><th style="width:66px">عليه</th><th style="width:66px">له</th><th style="width:74px">الصافي</th></tr></thead>' +
+    '<tbody>' + (rows || '<tr><td colspan="5" class="c">مفيش حركات في الفترة دي</td></tr>') + '</tbody></table>' +
+    tot +
+    '<div class="d-words">' + esc(tafqitAmount(Math.abs(m.closing))) + '</div>' +
+    dFoot() + '</div>';
+}
+
+function pdfCombinedModel(pid, opt) {
+  opt = opt || {};
+  var m = combinedStmtCalc(pid, opt.from, opt.to);
+  if (!m) return null;
+  var rows = [];
+  if (m.showOpening) rows.push(['رصيد سابق', m.opening > 0 ? fmtN(m.opening) : '', m.opening < 0 ? fmtN(-m.opening) : '', fmtN(m.opening)]);
+  m.rows.forEach(function (e) {
+    rows.push([fmtDate(e.date) + ' · ' + combinedRowLabel(e) + (e.sub ? ' - ' + e.sub : ''),
+      e.delta > 0 ? fmtN(e.delta) : '', e.delta < 0 ? fmtN(-e.delta) : '', fmtN(e.bal)]);
+  });
+  var bits = [];
+  if (m.c) bits.push('حساب العميل: ' + fmtN(m.custBal));
+  if (m.s) bits.push('حساب المورد: ' + fmtN(m.supBal));
+  return {
+    company: pdfCompany(),
+    docTitle: 'كشف حساب موحّد — عميل ومورد',
+    no: '', date: m.periodText,
+    partyLabel: 'الحساب',
+    party: { name: m.p.name || '—', phone: m.p.phone || '', address: m.p.address || '' },
+    box2: { k: 'صافي الحساب', v: money(Math.abs(m.closing)), sub: m.balSub },
+    cols: PDF_COLS_STMT,
+    rows: rows.length ? rows : [['مفيش حركات في الفترة دي', '', '', '']],
+    totals: [['إجمالي فواتير البيع', fmtN(m.sales)],
+             ['إجمالي المقبوض منه', fmtN(m.recv)],
+             ['إجمالي أوامر التوريد', fmtN(m.sup)],
+             ['إجمالي المدفوع له', fmtN(m.paid)],
+             ['صافي الحساب', fmtN(Math.abs(m.closing))]],
+    words: tafqitAmount(Math.abs(m.closing)),
+    note: bits.join('   ·   '),
+    signs: [],
+    watermark: '',
+    fileLabel: 'كشف حساب موحّد',
+    fileNameNo: (opt.from || opt.to)
+      ? String(opt.from || '00') + ' إلى ' + String(opt.to || todayStr())
+      : fmtDate(todayStr()).replace(/\//g, '-'),
+    fileNameParty: m.p.name || ''
+  };
 }
 
 /* ---------- icons ---------- */
@@ -822,9 +1156,11 @@ function partyRow(p) {
   if (b > 0) { txt = (p.kind === 'customer' ? 'عليه ' : 'له ') + fmtN(b); cls = p.kind === 'customer' ? 'in' : 'out'; }
   else if (b < 0) { txt = (p.kind === 'customer' ? 'له ' : 'عليه ') + fmtN(-b); cls = p.kind === 'customer' ? 'out' : 'in'; }
   else { txt = 'مظبوط'; cls = ''; }
+  var tw = partyTwin(p);
   return '<div class="row" data-act="open-party" data-id="' + p.id + '">' +
-    '<div class="row-main"><div class="row-t">' + esc(p.name) + '</div>' +
-    '<div class="row-s">' + (p.phone ? esc(p.phone) : (p.kind === 'customer' ? 'عميل' : 'مورد')) + '</div></div>' +
+    '<div class="row-main"><div class="row-t">' + esc(p.name) + partyLinkTag(p) + '</div>' +
+    '<div class="row-s">' + (p.phone ? esc(p.phone) : (p.kind === 'customer' ? 'عميل' : 'مورد')) +
+    (tw && tw.name !== p.name ? ' · مربوط بـ ' + esc(tw.name) : '') + '</div></div>' +
     '<div class="row-side"><div class="row-amt ' + cls + ' tnum">' + txt + '</div></div></div>';
 }
 
@@ -1069,6 +1405,10 @@ function sheetParty(id, kind) {
     '<div class="field"><label>العنوان</label><input class="input" id="pAddr" value="' + esc(p ? p.address : '') + '"></div>' +
     '<div class="field"><label>ملاحظات</label><input class="input" id="pNote" value="' + esc(p ? p.note : '') + '"></div>' +
     '<div class="hint">الرصيد السابق: لو ' + (isC ? 'العميل عليه فلوس' : 'المورد له فلوس عندك') + ' قبل ما تبدأ بالبرنامج، اكتبها هنا.</div>' +
+    (p ? '<div class="card" style="padding:0;margin-top:14px;box-shadow:none;border:1px solid var(--line)"><div class="row" style="padding:12px 12px;border-bottom:0" data-act="party-link" data-id="' + p.id + '">' +
+      '<div class="row-main"><div class="row-t">' + (isC ? 'مورد كمان' : 'عميل كمان') + partyLinkTag(p) + '</div>' +
+      '<div class="row-s">' + (partyTwin(p) ? 'مربوط بـ ' + esc(partyTwin(p).name) : 'اربطه بحساب ' + (isC ? 'مورد' : 'عميل') + ' عشان تصدر منه الأربع مستندات') + '</div></div>' +
+      '<div class="row-side muted">‹</div></div></div>' : '') +
     (p ? '<div style="margin-top:14px"><button class="btn sm danger block" data-act="del-party" data-id="' + p.id + '">حذف ' + (isC ? 'العميل' : 'المورد') + '</button></div>' : '');
   openSheet((p ? 'تعديل ' : 'إضافة ') + (isC ? 'عميل' : 'مورد'), body,
     '<button class="btn block" data-act="save-party" data-id="' + (p ? p.id : '') + '" data-kind="' + kind + '">حفظ</button>');
@@ -1078,6 +1418,8 @@ function sheetParty(id, kind) {
 var draft = null;
 
 function newDraft(kind, id) {
+  if (kind === 'quotes') kind = 'quote';
+  if (['invoice', 'supply', 'proforma', 'quote'].indexOf(kind) < 0) kind = 'invoice';
   if (id) {
     var src = kind === 'proforma' ? proformaById(id) : kind === 'quote' ? quoteById(id) : docById(id);
     if (!src) return;
@@ -1349,10 +1691,13 @@ function docFormBody() {
 }
 
 function openDraftSheet() {
-  var kname = draft.kind === 'proforma' ? 'أمر تشغيل مبدئي' : draft.kind === 'invoice' ? 'فاتورة بيع' : draft.kind === 'quote' ? 'عرض سعر' : 'أمر توريد';
+  var KN = { proforma: 'أمر تشغيل مبدئي', invoice: 'فاتورة بيع', quote: 'عرض سعر', supply: 'أمر توريد' };
+  var KS = { proforma: 'save-proforma', invoice: 'save-doc', quote: 'save-quote', supply: 'save-doc' };
+  var KL = { proforma: 'حفظ أمر التشغيل', invoice: 'حفظ المستند', quote: 'حفظ عرض السعر', supply: 'حفظ المستند' };
+  var kname = KN[draft.kind] || 'فاتورة بيع';
   var title = (draft.id ? 'تعديل ' : '') + kname + ' #' + draft.no;
-  var saveAct = draft.kind === 'proforma' ? 'save-proforma' : draft.kind === 'quote' ? 'save-quote' : 'save-doc';
-  var saveLbl = draft.kind === 'proforma' ? 'حفظ أمر التشغيل' : draft.kind === 'quote' ? 'حفظ عرض السعر' : 'حفظ المستند';
+  var saveAct = KS[draft.kind] || 'save-doc';
+  var saveLbl = KL[draft.kind] || 'حفظ المستند';
   openSheet(title, docFormBody(), '<button class="btn block" data-act="' + saveAct + '">' + saveLbl + '</button>');
   updateDocTotals();
 }
@@ -1661,18 +2006,56 @@ function sheetVoucherDetail(id) {
 function sheetPartyDetail(id) {
   var p = party(id); if (!p) return;
   var isC = p.kind === 'customer';
+  var t = partyTwin(p);
   var b = partyBalance(id);
   var bTxt = b > 0 ? (isC ? 'عليه ' : 'له ') + money(b) : b < 0 ? (isC ? 'له ' : 'عليه ') + money(-b) : 'الحساب مظبوط';
   var ents = ledger(id);
-  var body = '<div class="hero" style="margin-bottom:12px"><div class="lbl">' + (isC ? 'رصيد العميل' : 'رصيد المورد') + '</div>' +
-    '<div class="amt tnum" style="font-size:24px">' + fmtN(Math.abs(b)) + ' <small>ج.م</small></div>' +
-    '<div class="sub"><span>' + esc(bTxt) + '</span>' + (p.phone ? '<span>' + esc(p.phone) + '</span>' : '') + '</div></div>';
-  body += '<div class="btn-row" style="margin-bottom:10px">' +
-    '<button class="btn sm" data-act="new-doc" data-kind="' + (isC ? 'invoice' : 'supply') + '" data-party="' + p.id + '">' + (isC ? 'فاتورة' : 'أمر توريد') + '</button>' +
-    '<button class="btn sm ghost" data-act="new-voucher" data-kind="' + (isC ? 'in' : 'out') + '" data-party="' + p.id + '">' + (isC ? 'سند قبض' : 'سند صرف') + '</button>' +
-    (isC ? '<button class="btn sm ghost" data-act="new-quote" data-party="' + p.id + '">عرض سعر</button>' : '') +
-    '</div>';
-  body += '<div class="card"><div class="card-h"><h3>كشف الحساب</h3><button class="link" data-act="stmt-open" data-id="' + p.id + '">فتح الكشف</button></div>';
+  var body = '';
+
+  if (t) {
+    /* الحساب مربوط: البطاقة بتورّي الصافي، والأربع مستندات من نفس المكان */
+    var cs = partyCustomerSide(p), ss = partySupplierSide(p);
+    var net = combinedBalance(id);
+    body += '<div class="hero" style="margin-bottom:12px"><div class="lbl">صافي الحساب — عميل ومورد</div>' +
+      '<div class="amt tnum" style="font-size:24px">' + fmtN(Math.abs(net)) + ' <small>ج.م</small></div>' +
+      '<div class="sub"><span>' + esc(combinedBalText(net)) + '</span>' + (p.phone ? '<span>' + esc(p.phone) + '</span>' : '') + '</div></div>';
+    body += '<div class="card"><div class="card-h"><h3>الحسابين المربوطين</h3>' +
+      '<button class="link" data-act="party-link" data-id="' + p.id + '">إدارة الربط</button></div><div class="rows">' +
+      (cs ? '<div class="row" data-act="open-party" data-id="' + cs.id + '"><div class="row-main"><div class="row-t">حساب العميل</div>' +
+        '<div class="row-s">' + esc(cs.name) + '</div></div><div class="row-side"><div class="row-amt tnum">' + esc(sideBalText(cs, partyBalance(cs.id))) + '</div></div></div>' : '') +
+      (ss ? '<div class="row" data-act="open-party" data-id="' + ss.id + '"><div class="row-main"><div class="row-t">حساب المورد</div>' +
+        '<div class="row-s">' + esc(ss.name) + '</div></div><div class="row-side"><div class="row-amt tnum">' + esc(sideBalText(ss, partyBalance(ss.id))) + '</div></div></div>' : '') +
+      '</div></div>';
+    body += '<div class="btn-row" style="margin-bottom:8px">' +
+      '<button class="btn sm" data-act="new-doc" data-kind="invoice" data-party="' + (cs ? cs.id : p.id) + '">فاتورة بيع</button>' +
+      '<button class="btn sm ghost" data-act="new-voucher" data-kind="in" data-party="' + (cs ? cs.id : p.id) + '">سند قبض</button>' +
+      '</div>' +
+      '<div class="btn-row" style="margin-bottom:8px">' +
+      '<button class="btn sm" data-act="new-doc" data-kind="supply" data-party="' + (ss ? ss.id : p.id) + '">أمر توريد</button>' +
+      '<button class="btn sm ghost" data-act="new-voucher" data-kind="out" data-party="' + (ss ? ss.id : p.id) + '">سند دفع</button>' +
+      '</div>' +
+      '<div class="btn-row" style="margin-bottom:10px">' +
+      '<button class="btn sm ghost" data-act="cstmt-open" data-id="' + p.id + '">كشف حساب موحّد</button>' +
+      (cs ? '<button class="btn sm ghost" data-act="new-quote" data-party="' + cs.id + '">عرض سعر</button>' : '') +
+      '</div>';
+  } else {
+    body += '<div class="hero" style="margin-bottom:12px"><div class="lbl">' + (isC ? 'رصيد العميل' : 'رصيد المورد') + '</div>' +
+      '<div class="amt tnum" style="font-size:24px">' + fmtN(Math.abs(b)) + ' <small>ج.م</small></div>' +
+      '<div class="sub"><span>' + esc(bTxt) + '</span>' + (p.phone ? '<span>' + esc(p.phone) + '</span>' : '') + '</div></div>';
+    body += '<div class="btn-row" style="margin-bottom:10px">' +
+      '<button class="btn sm" data-act="new-doc" data-kind="' + (isC ? 'invoice' : 'supply') + '" data-party="' + p.id + '">' + (isC ? 'فاتورة' : 'أمر توريد') + '</button>' +
+      '<button class="btn sm ghost" data-act="new-voucher" data-kind="' + (isC ? 'in' : 'out') + '" data-party="' + p.id + '">' + (isC ? 'سند قبض' : 'سند صرف') + '</button>' +
+      (isC ? '<button class="btn sm ghost" data-act="new-quote" data-party="' + p.id + '">عرض سعر</button>' : '') +
+      '</div>';
+    body += '<div class="card" style="padding:0;margin-bottom:12px"><div class="row" style="padding:12px 14px;border-bottom:0" data-act="party-link" data-id="' + p.id + '">' +
+      '<div class="row-main"><div class="row-t">' + (isC ? 'مورد كمان' : 'عميل كمان') + '</div>' +
+      '<div class="row-s">اربطه بحساب ' + (isC ? 'مورد' : 'عميل') + ' وتصدر منه فاتورة وسند قبض وأمر توريد وسند دفع</div></div>' +
+      '<div class="row-side muted">‹</div></div></div>';
+  }
+
+  body += '<div class="card"><div class="card-h"><h3>' + (t ? 'حركات حساب ' + (isC ? 'العميل' : 'المورد') : 'كشف الحساب') + '</h3>' +
+    '<button class="link" data-act="stmt-open" data-id="' + p.id + '">فتح الكشف</button></div>';
+  if (t) body += '<div class="hint" style="margin-bottom:6px">دي حركات الجانب ده بس. الكشف الموحّد فيه الاتنين مع الصافي.</div>';
   body += ents.length ? '<div class="rows">' + ents.slice().reverse().map(function (e) {
     return '<div class="row"><div class="row-main"><div class="row-t">' + esc(e.label) + '</div>' +
       '<div class="row-s">' + fmtDate(e.date) + (e.sub ? ' · ' + esc(e.sub) : '') + '</div></div>' +
@@ -3871,6 +4254,7 @@ function pdfBuildModel(kind, id, opt) {
   if (kind === 'quote') { var qq = quoteById(id); return qq ? pdfQuoteModel(qq) : null; }
   if (kind === 'voucher') { var v = voucherById(id); return v ? pdfVoucherModel(v) : null; }
   if (kind === 'stmt') return pdfStatementModel(id, opt);
+  if (kind === 'cstmt') return pdfCombinedModel(id, opt);
   if (kind === 'card') return pdfCardModel(id);
   return null;
 }
@@ -4863,6 +5247,15 @@ function handleAct(act, ds) {
     case 'stmt-all': ui.stmtFrom = ''; ui.stmtTo = ''; sheetStatement(ds.id); break;
     case 'stmt-pdf': pdfShare('stmt', ds.id, { from: ui.stmtFrom, to: ui.stmtTo }); break;
     case 'stmt-print': printNow(stmtPrintHTML(ds.id, ui.stmtFrom, ui.stmtTo), 'كشف حساب ' + partyName(ds.id)); break;
+    case 'party-link': sheetPartyLink(ds.id); break;
+    case 'do-link': linkParties(ds.id, ds.other, 0); break;
+    case 'do-link-new': createLinkedTwin(ds.id); break;
+    case 'do-unlink': unlinkParties(ds.id); break;
+    case 'cstmt-open': ui.cstmtFrom = ''; ui.cstmtTo = ''; sheetCombined(ds.id); break;
+    case 'cstmt-apply': ui.cstmtFrom = ($('#csFrom').value || ''); ui.cstmtTo = ($('#csTo').value || ''); sheetCombined(ds.id); break;
+    case 'cstmt-all': ui.cstmtFrom = ''; ui.cstmtTo = ''; sheetCombined(ds.id); break;
+    case 'cstmt-pdf': pdfShare('cstmt', ds.id, { from: ui.cstmtFrom, to: ui.cstmtTo }); break;
+    case 'cstmt-print': printNow(combinedStmtHTML(ds.id, ui.cstmtFrom, ui.cstmtTo), 'كشف حساب موحّد ' + partyName(ds.id)); break;
     case 'pdf-card': pdfShare('card', ds.id); break;
     case 'line-mat-pick': captureDraft(); sheetMatPick(num(ds.i)); break;
     case 'line-mat-set': setLineMaterial(num(pickIdx), ds.id); break;
@@ -5373,7 +5766,9 @@ function delParty(id) {
   var has = state.invoices.some(function (d) { return d.partyId === id; }) || state.vouchers.some(function (v) { return v.partyId === id; });
   if (has) { toast('مش هينفع تحذفه، عنده حركات مسجلة'); return; }
   if (!confirm('حذف الحساب؟')) return;
+  var tw = partyTwin(party(id));
   state.parties = state.parties.filter(function (p) { return p.id !== id; });
+  if (tw) tw.linkedId = '';
   closeSheet(); save(); toast('تم الحذف');
 }
 function delItem(id) {
@@ -5560,7 +5955,7 @@ function bind() {
   });
 
   $('#fab').addEventListener('click', function () {
-    if (ui.screen === 'docs') sheetDoc(null, ui.docTab);
+    if (ui.screen === 'docs') sheetDoc(null, ui.docTab === 'quotes' ? 'quote' : ui.docTab);
     else if (ui.screen === 'store') sheetMaterial(null);
     else if (ui.screen === 'accounts') sheetParty(null, ui.accTab);
     else sheetNewMenu();
