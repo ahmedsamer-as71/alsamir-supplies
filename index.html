@@ -330,6 +330,18 @@ h1,h2,h3,h4{margin:0; font-weight:700}
 /* ---------- أصناف العرض: قائمة معلَّمة (21-12-2026) ---------- */
 .qpick{margin-bottom:10px}
 .qpick .hint{margin-top:6px}
+
+/* ---------- قايمة أسعار (21-12-2026) ---------- */
+.doc tbody tr.d-grp td, .doc tbody tr:nth-child(even).d-grp td{background:#e9f0ed; color:#123a31; font-weight:800; border:1px solid #cdd9d5; -webkit-print-color-adjust:exact; print-color-adjust:exact}
+.pl-row{display:flex; align-items:center; gap:10px; padding:9px 2px; border-bottom:1px solid #eef2f1; font-size:13.5px}
+.pl-row:last-child{border-bottom:0}
+.pl-row .pl-n{flex:1 1 auto; min-width:0}
+.pl-row .pl-n b{font-weight:700; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.pl-row .pl-n span{font-size:11.5px; color:var(--muted)}
+.pl-row .pl-p{flex:0 0 auto; font-weight:800; font-variant-numeric:tabular-nums}
+.pl-row .pl-p.none{color:#b45309; font-weight:700; font-size:12px}
+.pl-grp{font-size:11.5px; font-weight:800; color:var(--primary); background:var(--soft); border-radius:8px; padding:6px 9px; margin:12px 0 2px}
+.pl-grp:first-child{margin-top:2px}
 .qrow{display:flex;align-items:center;gap:11px;padding:11px 2px;border-bottom:1px solid var(--line);cursor:pointer}
 .qrow:last-child{border-bottom:0}
 .qbox{width:26px;height:26px;border-radius:9px;border:2px solid #c3d2cc;background:#fff;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:800;color:#fff;flex:0 0 auto}
@@ -1091,7 +1103,8 @@ var ICON = {
   boxIn: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 4l9 5.5V19l-9 1.5L3 19z"/><path d="M12 8v8M9 13l3 3 3-3"/></svg>',
   boxOut: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 4l9 5.5V19l-9 1.5L3 19z"/><path d="M12 16V8M9 11l3-3 3 3"/></svg>',
   pro: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.5h6v3.2H9z"/><path d="M7.6 4.6H6.4A1.9 1.9 0 0 0 4.5 6.5v12.6a1.9 1.9 0 0 0 1.9 1.9h11.2a1.9 1.9 0 0 0 1.9-1.9V6.5a1.9 1.9 0 0 0-1.9-1.9h-1.2"/><path d="M8.6 11h6.8M8.6 15h4.2"/></svg>',
-  quote: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h10v18l-2.5-1.6L12 21l-2.5-1.6L7 21z"/><path d="M10 8h4"/><path d="M10 12h4"/></svg>'
+  quote: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h10v18l-2.5-1.6L12 21l-2.5-1.6L7 21z"/><path d="M10 8h4"/><path d="M10 12h4"/></svg>',
+  list: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 6.5h11M8.5 12h11M8.5 17.5h7"/><path d="M3.7 6.5h.01M3.7 12h.01M3.7 17.5h.01"/></svg>'
 };
 
 /* ---------- shell ---------- */
@@ -1218,6 +1231,7 @@ function viewHome() {
   h += '<div class="quick">' +
     '<button data-act="new-doc" data-kind="invoice">' + ICON.inv + 'فاتورة</button>' +
     '<button data-act="new-quote">' + ICON.quote + 'عرض سعر</button>' +
+    '<button data-act="price-list">' + ICON.list + 'قايمة أسعار</button>' +
     '<button data-act="new-doc" data-kind="proforma">' + ICON.pro + 'أمر تشغيل</button>' +
     '<button data-act="new-doc" data-kind="supply">' + ICON.supply + 'أمر توريد</button>' +
     '<button data-act="new-voucher" data-kind="in">' + ICON.in + 'سند قبض</button>' +
@@ -1611,6 +1625,179 @@ function quotePickCard() {
     '</div>';
 }
 var qiState = { q: '', limit: 80 };
+
+/* ================= قايمة أسعار PDF (21-12-2026) =================
+   نفس أصناف البرنامج اللي في «أصناف العرض»: الأصناف والأسعار الأول، وبعدها
+   المخزن مقسوم بأقسامه. القايمة بتتطلع من البيانات الحالية، مش مستند محفوظ،
+   فمفيش أي حاجة بتتكتب أو تتغير في بياناته. */
+var plState = { sec: 'all', noPrice: false, valid: '', limit: 120 };
+
+function plSections() {
+  var out = [];
+  if ((state.items || []).length) out.push({ key: 'items', label: 'الأصناف والأسعار' });
+  matGroups().forEach(function (g) { out.push({ key: 'g:' + g, label: g }); });
+  var bare = (state.materials || []).some(function (m) { return !String(m.group || '').trim(); });
+  if (bare) out.push({ key: 'g:بدون قسم', label: 'بدون قسم' });
+  return out;
+}
+function plAllEntries() {
+  var out = [];
+  (state.items || []).forEach(function (it) {
+    out.push({ sec: 'items', group: 'الأصناف والأسعار', name: String(it.name || ''), code: '',
+      unit: String(it.unit || ''), price: num(it.price) });
+  });
+  var mats = (state.materials || []).slice().sort(function (a, b) {
+    var ga = String(a.group || 'بدون قسم'), gb = String(b.group || 'بدون قسم');
+    if (ga !== gb) return ga.localeCompare(gb);
+    return String(a.code || '').localeCompare(String(b.code || ''));
+  });
+  mats.forEach(function (m) {
+    var g = String(m.group || '').trim() || 'بدون قسم';
+    out.push({ sec: 'g:' + g, group: 'المخزن · ' + g, name: String(m.name || ''), code: String(m.code || ''),
+      unit: String(m.unit || ''), price: num(m.cost) });
+  });
+  return out;
+}
+function plScopeEntries() {
+  var all = plAllEntries();
+  if (plState.sec !== 'all') all = all.filter(function (e) { return e.sec === plState.sec; });
+  return all;
+}
+function plFiltered() {
+  var all = plScopeEntries();
+  if (!plState.noPrice) all = all.filter(function (e) { return num(e.price) > 0; });
+  return all;
+}
+function plGroupCount(list) {
+  var seen = {}, n = 0;
+  (list || []).forEach(function (e) { if (!seen[e.group]) { seen[e.group] = 1; n++; } });
+  return n;
+}
+function plCounts() {
+  var all = plScopeEntries(), noPrice = 0;
+  all.forEach(function (e) { if (!(num(e.price) > 0)) noPrice++; });
+  return { shown: plState.noPrice ? all.length : all.length - noPrice, total: all.length, noPrice: noPrice };
+}
+function plScopeLabel() {
+  if (plState.sec === 'all') return 'كل الأصناف';
+  var secs = plSections(), i;
+  for (i = 0; i < secs.length; i++) if (secs[i].key === plState.sec) return secs[i].label;
+  return 'كل الأصناف';
+}
+function plReadValid() {
+  var el = document.getElementById('plValid');
+  if (el) plState.valid = el.value || '';
+  return plState.valid || '';
+}
+function plRowHTML(e) {
+  var has = num(e.price) > 0;
+  return '<div class="pl-row"><div class="pl-n"><b>' + esc(e.name || 'بند') + '</b><span>' +
+    (e.code ? esc(e.code) + ' · ' : '') + esc(e.unit || 'بدون وحدة') + '</span></div>' +
+    '<div class="pl-p' + (has ? '' : ' none') + '">' + (has ? fmtN(e.price) : 'من غير سعر') + '</div></div>';
+}
+function plListHTML() {
+  var list = plFiltered();
+  if (!list.length) {
+    return '<div class="empty"><b>مفيش أصناف في القايمة</b>' +
+      (!plAllEntries().length ? 'لسه مفيش أصناف في البرنامج — ضيف أصنافك من «الأصناف والأسعار» أو خاماتك من المخزن'
+        : plState.noPrice ? 'مفيش أصناف في القسم ده'
+        : 'أصناف القسم ده كلها من غير سعر — اضغط «اعرض الأصناف اللي من غير سعر» أو اكتب أسعارها') + '</div>';
+  }
+  var shown = list.slice(0, plState.limit), html = '', g = '', multi = plGroupCount(list) > 1;
+  shown.forEach(function (e) {
+    if (multi && e.group !== g) { g = e.group; html += '<div class="pl-grp">' + esc(g) + '</div>'; }
+    html += plRowHTML(e);
+  });
+  if (list.length > shown.length) {
+    html += '<button class="btn sm ghost block" style="margin-top:10px" data-act="pl-more">اعرض الباقي (' + (list.length - shown.length) + ')</button>';
+  }
+  return html;
+}
+function plSumHTML() {
+  var c = plCounts();
+  return '<b>' + c.shown + '</b> صنف في القايمة' +
+    (c.noPrice && !plState.noPrice ? ' · ' + c.noPrice + ' من غير سعر مش داخلين' : '') +
+    (c.noPrice && plState.noPrice ? ' · ' + c.noPrice + ' منهم من غير سعر' : '');
+}
+function sheetPriceList() {
+  var secs = plSections();
+  var chips = '<div class="chips">' +
+    '<button class="chip' + (plState.sec === 'all' ? ' on' : '') + '" data-act="pl-sec" data-s="all">كل الأصناف</button>' +
+    secs.map(function (s) {
+      return '<button class="chip' + (plState.sec === s.key ? ' on' : '') + '" data-act="pl-sec" data-s="' + esc(s.key) + '">' + esc(s.label) + '</button>';
+    }).join('') + '</div>';
+  var body =
+    '<div class="card" style="padding:12px">' +
+      '<div class="card-h" style="padding:0 0 6px"><h3>القسم</h3></div>' +
+      chips +
+      '<button class="btn sm ' + (plState.noPrice ? '' : 'ghost') + ' block" style="margin-top:2px" data-act="pl-noprice">' +
+        (plState.noPrice ? '✓ ' : '') + 'اعرض الأصناف اللي من غير سعر</button>' +
+      '<div class="field" style="margin-top:12px"><label>صالح حتى (اختياري)</label>' +
+        '<input class="input" type="date" id="plValid" value="' + esc(plState.valid) + '"></div>' +
+      '<div class="hint" id="plSum">' + plSumHTML() + '</div>' +
+    '</div>' +
+    '<div class="card" style="padding:6px 12px">' +
+      '<div class="card-h" style="padding:10px 0 0"><h3>اللي هيطلع في الـPDF</h3><span class="muted" style="font-size:12px">' + esc(plScopeLabel()) + '</span></div>' +
+      '<div id="plList">' + plListHTML() + '</div>' +
+    '</div>';
+  openSheet('قايمة أسعار', body,
+    '<button class="btn block" data-act="pl-pdf">PDF — ابعته واتساب</button>' +
+    '<div class="btn-row" style="margin-top:8px"><button class="btn sm block ghost" data-act="pl-print">معاينة وطباعة</button></div>');
+}
+
+/* ---------- قايمة أسعار: نسخة الطباعة (المتصفح) ---------- */
+function priceListHTML() {
+  var list = plFiltered(), rows = '', g = '', n = 0, multi = plGroupCount(list) > 1;
+  list.forEach(function (e) {
+    if (multi && e.group !== g) { g = e.group; rows += '<tr class="d-grp"><td colspan="4">' + esc(g) + '</td></tr>'; }
+    n++;
+    rows += '<tr><td class="c">' + n + '</td><td>' + esc(e.name || '') +
+      (e.code ? ' <span style="color:#8a6a18">[' + esc(e.code) + ']</span>' : '') +
+      '</td><td class="c">' + esc(e.unit || '') + '</td><td class="n">' +
+      (num(e.price) > 0 ? fmtN(e.price) : '—') + '</td></tr>';
+  });
+  var valid = plState.valid || '';
+  return '<div class="doc">' + coHead() +
+    '<div class="d-title"><b>قايمة أسعار</b><span>التاريخ: ' + fmtDate(todayStr()) + '</span></div>' +
+    '<div class="d-range">القسم: ' + esc(plScopeLabel()) + ' &nbsp;·&nbsp; ' + n + ' صنف</div>' +
+    '<div class="d-warn">قايمة أسعار وليست فاتورة — الأسعار قابلة للتغيير' + (valid ? ' — صالحة حتى ' + fmtDate(valid) : '') + '.</div>' +
+    '<table><thead><tr><th style="width:26px">#</th><th>البيان</th><th style="width:56px">الوحدة</th><th style="width:86px">سعر الوحدة</th></tr></thead>' +
+    '<tbody>' + (rows || '<tr><td colspan="4" class="c">مفيش أصناف</td></tr>') + '</tbody></table>' +
+    '<div class="d-words">الأسعار بالجنيه المصري</div>' + dFoot() + '</div>';
+}
+
+/* ---------- قايمة أسعار: موديل الـPDF ---------- */
+function pdfPriceListModel() {
+  var list = plFiltered(), rows = [], g = '', n = 0, multi = plGroupCount(list) > 1;
+  list.forEach(function (e) {
+    if (multi && e.group !== g) { g = e.group; rows.push({ group: g }); }
+    n++;
+    rows.push([String(n), e.code ? (e.name || '') + ' · ' + e.code : (e.name || ''),
+      e.unit || '', num(e.price) > 0 ? fmtN(e.price) : '—']);
+  });
+  var c = plCounts(), valid = plState.valid || '';
+  var totals = [['عدد الأصناف في القايمة', n + ' صنف']];
+  if (plState.noPrice && c.noPrice) totals.push(['منها من غير سعر', String(c.noPrice)]);
+  return {
+    company: pdfCompany(),
+    docTitle: 'قايمة أسعار',
+    no: '', date: fmtDate(todayStr()),
+    warehouse: 'القسم: ' + plScopeLabel(),
+    warning: 'قايمة أسعار وليست فاتورة — الأسعار قابلة للتغيير' + (valid ? ' — صالحة حتى ' + fmtDate(valid) : '') + '.',
+    party: null,
+    box2: { k: 'عدد الأصناف', v: n + ' صنف', sub: valid ? 'صالح حتى: ' + fmtDate(valid) : 'الأسعار بالجنيه المصري' },
+    cols: [{ label: '#', w: 26 }, { label: 'البيان', w: 0, wrap: true }, { label: 'الوحدة', w: 50 }, { label: 'سعر الوحدة', w: 80 }],
+    rows: rows.length ? rows : [{ group: 'مفيش أصناف في القايمة' }],
+    totals: totals,
+    words: '',
+    note: '',
+    signs: [],
+    watermark: '',
+    fileLabel: 'قايمة أسعار',
+    fileNameNo: fmtDate(todayStr()).replace(/\//g, '-'),
+    fileNameParty: plScopeLabel()
+  };
+}
 
 function lineRowHTML(l, i) {
   var mat = l.materialId ? materialById(l.materialId) : null;
@@ -2072,7 +2259,8 @@ function sheetItems() {
     return '<div class="row" data-act="edit-item" data-id="' + it.id + '"><div class="row-main"><div class="row-t">' + esc(it.name) + '</div>' +
       '<div class="row-s">' + esc(it.unit || '') + '</div></div><div class="row-side"><div class="row-amt tnum">' + fmtN(it.price) + '</div></div></div>';
   }).join('') + '</div></div>' : '<div class="card"><div class="empty"><b>مفيش أصناف</b>ضيف أصنافك وأسعارها عشان تختارها بسرعة في الفواتير</div></div>';
-  openSheet('الأصناف والأسعار', body, '<button class="btn block" data-act="new-item">+ صنف جديد</button>');
+  openSheet('الأصناف والأسعار', body, '<button class="btn block" data-act="new-item">+ صنف جديد</button>' +
+    '<div class="btn-row" style="margin-top:8px"><button class="btn sm block ghost" data-act="price-list">قايمة أسعار PDF</button></div>');
 }
 
 function sheetExpenses() {
@@ -2223,6 +2411,10 @@ function sheetReports() {
         return '<div class="row" data-act="print-report" data-kind="' + r[0] + '"><div class="row-main"><div class="row-t">' + r[1] + '</div>' +
           '<div class="row-s">' + r[2] + '</div></div><div class="row-side muted" style="font-size:18px">‹</div></div>';
       }).join('') + '</div></div>';
+  body += '<div class="card" style="padding:6px 12px"><div class="rows">' +
+    '<div class="row" data-act="price-list"><div class="row-main"><div class="row-t">قايمة أسعار</div>' +
+    '<div class="row-s">كل أصنافك وأسعارها PDF باللوجو</div></div>' +
+    '<div class="row-side muted" style="font-size:18px">‹</div></div></div></div>';
   openSheet('التقارير', body, '');
 }
 
@@ -2246,7 +2438,7 @@ function sheetAbout() {
     '<h3 style="font-size:17px">' + esc(state.settings.company) + '</h3>' +
     '<div class="hint">حسابات ومخزن مواد أولية للموبايل - الإصدار 1.0</div></div>' +
     '<div class="card" style="font-size:13.5px;line-height:1.9;color:#40544e">' +
-    'خزنة (وارد وصادر) · سندات قبض وصرف · فواتير بيع · أوامر تشغيل مبدئية بعربون · أوامر توريد · حسابات عملاء وموردين · مصاريف عامة · أصناف وأسعار · مخزن مواد أولية بتكويد خامات · كشوف حساب · كارت صنف · تقارير PDF · نسخة احتياطية على الجيميل.<br><br>' +
+    'خزنة (وارد وصادر) · سندات قبض وصرف · فواتير بيع · أوامر تشغيل مبدئية بعربون · أوامر توريد · حسابات عملاء وموردين · مصاريف عامة · أصناف وأسعار · مخزن مواد أولية بتكويد خامات · كشوف حساب · كارت صنف · قايمة أسعار PDF · تقارير PDF · نسخة احتياطية على الجيميل.<br><br>' +
     'كل حاجة مربوطة: الفاتورة بتتسجل على العميل، وأمر التوريد على المورد، وأمر التشغيل بيتحول فاتورة عند التسليم من غير ما الفلوس تتعد مرتين، والسند بيخصم من الخزنة ومن الحساب في نفس الوقت، والخامات بتتحرك مع المستندات.</div>';
   openSheet('عن البرنامج', body, '');
 }
@@ -2958,6 +3150,7 @@ function viewStore() {
     '<button class="btn sm tight" data-act="new-mat-in">+ إذن إضافة</button>' +
     '<button class="btn sm tight gold" data-act="new-mat-out">− إذن صرف</button>' +
     '<button class="btn sm tight ghost" data-act="new-mat">خامة جديدة</button>' +
+    '<button class="btn sm tight ghost" data-act="price-list">قايمة أسعار</button>' +
     '</div>';
 
   if (low.length) {
@@ -4097,7 +4290,8 @@ function pdfRender(pdf, m) {
     y -= wbH + 8;
   }
 
-  /* بيانات الطرف: عرض كامل عشان الاسم يبان كبير */
+  /* بيانات الطرف: عرض كامل عشان الاسم يبان كبير — المستندات اللي مالهاش طرف (زي قايمة الأسعار) بتتخطاها */
+  if (m.party) {
   var pn = pdfWrap(m.party.name, usable - 16, T.pname);
   if (pn.length > 2) pn = pn.slice(0, 2);
   var pline = [m.party.phone ? (m.noPhoneLabel ? m.party.phone : 'ت: ' + m.party.phone) : '', m.party.address || ''].filter(Boolean).join('  ·  ');
@@ -4112,6 +4306,7 @@ function pdfRender(pdf, m) {
     pdf.text(right - 8, y - 26 - pn.length * 15 - 2 + pj * 11, T.pcontact, pl[pj], { align: 'right', color: PDF_C.muted });
   }
   y -= partyH + 8;
+  }
 
   /* شريط الإجمالي */
   var boxH = 44;
@@ -4139,9 +4334,19 @@ function pdfRender(pdf, m) {
   }
   y = tableHead(y);
 
-  var rowPad = 5, lineH = 12.5, rowMin = 21;
+  var rowPad = 5, lineH = 12.5, rowMin = 21, stripeN = 0;
   for (var r = 0; r < m.rows.length; r++) {
     var row = m.rows[r];
+    /* سطر عنوان قسم: صف واحد بعرض الجدول بدل الأعمدة */
+    if (row && !(row instanceof Array) && row.group != null) {
+      var grpH = 17;
+      if (y - grpH < FOOT + 18) { y = pageHead(false); y = tableHead(y); }
+      pdf.rect(left, y - grpH, usable, grpH, PDF_C.soft, PDF_C.line, 0.4);
+      pdf.text(right - 7, y - 12, T.th + 0.6, String(row.group), { align: 'right', bold: true, color: PDF_C.primary });
+      y -= grpH;
+      continue;
+    }
+    stripeN++;
     var wrapIdx = -1;
     for (var wi = 0; wi < cols.length; wi++) if (cols[wi].wrap) wrapIdx = wi;
     var descLines = wrapIdx >= 0 ? pdfWrap(String(row[wrapIdx] == null ? '' : row[wrapIdx]), cols[wrapIdx].w - 12, T.td) : [''];
@@ -4150,7 +4355,7 @@ function pdfRender(pdf, m) {
       y = pageHead(false);
       y = tableHead(y);
     }
-    if (r % 2 === 1) pdf.rect(left, y - rowH, usable, rowH, [0.973, 0.980, 0.976]);
+    if (stripeN % 2 === 0) pdf.rect(left, y - rowH, usable, rowH, [0.973, 0.980, 0.976]);
     for (var ci = 0; ci < cols.length; ci++) {
       var cx = colX(ci);
       if (cols[ci].wrap) {
@@ -4256,6 +4461,7 @@ function pdfBuildModel(kind, id, opt) {
   if (kind === 'stmt') return pdfStatementModel(id, opt);
   if (kind === 'cstmt') return pdfCombinedModel(id, opt);
   if (kind === 'card') return pdfCardModel(id);
+  if (kind === 'pl') return pdfPriceListModel();
   return null;
 }
 
@@ -5284,6 +5490,12 @@ function handleAct(act, ds) {
     case 'del-emp-move': delEmpMove(ds.id); break;
 
     case 'items': sheetItems(); break;
+    case 'price-list': closeSheet(); plState.limit = 120; sheetPriceList(); break;
+    case 'pl-sec': plState.sec = ds.s || 'all'; plState.limit = 120; sheetPriceList(); break;
+    case 'pl-noprice': plState.noPrice = !plState.noPrice; plState.limit = 120; sheetPriceList(); break;
+    case 'pl-more': plState.limit += 120; { var pll = $('#plList'); if (pll) pll.innerHTML = plListHTML(); } break;
+    case 'pl-pdf': plReadValid(); pdfShare('pl'); break;
+    case 'pl-print': plReadValid(); printNow(priceListHTML(), 'قايمة أسعار'); break;
     case 'expenses': sheetExpenses(); break;
     case 'reports': sheetReports(); break;
     case 'settings': pendingLogo = undefined; sheetSettings(); break;
@@ -5912,6 +6124,7 @@ function bind() {
   document.addEventListener('change', function (e) {
     var t = e.target;
     if (!t) return;
+    if (t.id === 'plValid') { plState.valid = t.value || ''; var pls = $('#plSum'); if (pls) pls.innerHTML = plSumHTML(); return; }
     if (t.id === 'cashFrom') { ui.cashFrom = t.value; render(); return; }
     if (t.id === 'mvMat') {
       var mm = materialById(t.value);
@@ -6509,6 +6722,7 @@ window.__alsamirSupplies = {
   proformaById: proformaById, openSheet: openSheet, closeSheet: closeSheet,
   mergeState: mergeState, emptyState: emptyState, updateMvTotals: updateMvTotals,
   pdfMake: pdfMake, pdfShare: pdfShare, pdfFileName: pdfFileName, pdfBuildModel: pdfBuildModel,
+  priceListModel: pdfPriceListModel, priceListHTML: priceListHTML, sheetPriceList: sheetPriceList, plState: plState,
   pdfShape: pdfShape, pdfTextWidth: pdfTextWidth, Pdf: Pdf, pdfRender: pdfRender, pdfSafeName: pdfSafeName,
   cloudCfg: cloudCfg, cloudSetCfg: cloudSetCfg, cloudConfigured: cloudConfigured,
   cloudSignedIn: cloudSignedIn, cloudSignIn: cloudSignIn, cloudSignUp: cloudSignUp,
