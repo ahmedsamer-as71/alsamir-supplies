@@ -1737,7 +1737,8 @@ function viewMore() {
     ['lock', 'قفل البرنامج بكلمة مرور', __applockStatus()],
     ['cloud', 'المزامنة مع الكمبيوتر', cloudStatusText()],
     ['backup', 'النسخة الاحتياطية', state.meta.lastBackupAt ? 'آخر نسخة ' + fmtDate(state.meta.lastBackupAt.slice(0, 10)) : 'لسه ما اتعملتش'],
-    ['export-pdf', 'تصدير PDF', 'باك أب كامل: الإجماليات · الفواتير · السندات · المصاريف · المخزن'],
+    ['export-pdf', 'تصدير PDF (ملف)', 'باك أب كامل: الإجماليات · الفواتير · السندات · المصاريف · المخزن'],
+    ['print-backup', 'طباعة الباك أب', 'يفتح الطباعة لو عايز ورق'],
     ['share-pdf', 'مشاركة الـPDF', 'يبعت الملف على واتساب أو أي تطبيق'],
     ['install', 'تركيب التطبيق على الموبايل', 'خطوات مصوّرة بالكلام'],
     ['about', 'عن البرنامج', 'الإصدار ' + APP_VER]
@@ -1783,6 +1784,10 @@ function sheetParty(id, kind) {
     '</div>' +
     '<div class="field"><label>العنوان</label><input class="input" id="pAddr" value="' + esc(p ? p.address : '') + '"></div>' +
     '<div class="field"><label>ملاحظات</label><input class="input" id="pNote" value="' + esc(p ? p.note : '') + '"></div>' +
+    (p ? '<div class="field"><label>نوع الحساب</label><select class="select" id="pKind">' +
+      '<option value="customer"' + (isC ? ' selected' : '') + '>عميل</option>' +
+      '<option value="supplier"' + (!isC ? ' selected' : '') + '>مورد</option>' +
+      '</select></div>' : '') +
     '<div class="hint">الرصيد السابق: لو ' + (isC ? 'العميل عليه فلوس' : 'المورد له فلوس عندك') + ' قبل ما تبدأ بالبرنامج، اكتبها هنا.</div>' +
     (p ? '<div class="card" style="padding:0;margin-top:14px;box-shadow:none;border:1px solid var(--line)"><div class="row" style="padding:12px 12px;border-bottom:0" data-act="party-link" data-id="' + p.id + '">' +
       '<div class="row-main"><div class="row-t">' + (isC ? 'مورد كمان' : 'عميل كمان') + partyLinkTag(p) + '</div>' +
@@ -6195,7 +6200,8 @@ function handleAct(act, ds) {
     case 'settings': pendingLogo = undefined; sheetSettings(); break;
     case 'lock': __applockSheet(); break;
     case 'backup': sheetBackup(); break;
-    case 'export-pdf': exportBackupPDF(); break;
+    case 'export-pdf': pdfExportRun(); break;
+    case 'print-backup': exportBackupPDF(); break;
     case 'share-pdf': pdfShareRun(); break;
     case 'cloud': cloudSheet(); break;
     case 'cloud-save-cfg':
@@ -6581,6 +6587,20 @@ function saveVoucher(id, kind) {
 function saveParty(id, kind) {
   var name = ($('#pName').value || '').trim();
   if (!name) { toast('اكتب الاسم'); return; }
+  /* 23-12-2026: تنبيه لو الاسم متكرر */
+  var dup = state.parties.filter(function (x) { return x.id !== id && String(x.name || '').trim() === name; });
+  if (dup.length && !window.__dupOk) {
+    window.__dupOk = true;
+    var go = confirm('فيه حساب بنفس الاسم (' + name + ')' + (dup[0].kind === kind ? '' : ' — مسجل ' + (dup[0].kind === 'customer' ? 'عميل' : 'مورد')) + '.\nتحفظ برضه؟');
+    window.__dupOk = false;
+    if (!go) return;
+  }
+  /* تحويل عميل لمورد أو العكس عند التعديل */
+  var wantKind = ($('#pKind') && $('#pKind').value) || kind;
+  if (id) {
+    var pp = party(id);
+    if (pp && wantKind && pp.kind !== wantKind) pp.kind = wantKind;
+  }
   var obj = {
     name: name, phone: ($('#pPhone').value || '').trim(), address: ($('#pAddr').value || '').trim(),
     opening: num($('#pOpening').value), note: ($('#pNote').value || '').trim()
@@ -6709,8 +6729,19 @@ function delVoucher(id) {
   closeSheet(); save(); toast('تم الحذف');
 }
 function delParty(id) {
-  var has = state.invoices.some(function (d) { return d.partyId === id; }) || state.vouchers.some(function (v) { return v.partyId === id; });
-  if (has) { toast('مش هينفع تحذفه، عنده حركات مسجلة'); return; }
+  /* 23-12-2026: بنفحص كل حاجة ممكن تكون مربوطة بالحساب مش الفواتير والسندات بس */
+  var used = {
+    'فاتورة أو أمر توريد': state.invoices.filter(function (d) { return d.partyId === id; }).length,
+    'سند': state.vouchers.filter(function (v) { return v.partyId === id; }).length,
+    'أمر تشغيل': state.proformas.filter(function (p) { return p.partyId === id; }).length,
+    'عرض سعر': (state.quotes || []).filter(function (q) { return q.partyId === id; }).length,
+    'حركة مخزن': state.matMoves.filter(function (mv) { return mv.partyId === id; }).length
+  };
+  var hits = Object.keys(used).filter(function (k) { return used[k] > 0; });
+  if (hits.length) {
+    toast('مش هينفع تحذفه — عليه ' + hits.map(function (k) { return used[k] + ' ' + k; }).join(' · '));
+    return;
+  }
   if (!confirm('حذف الحساب؟')) return;
   var tw = partyTwin(party(id));
   state.parties = state.parties.filter(function (p) { return p.id !== id; });
@@ -7621,6 +7652,16 @@ function pdfDownload(blob, name) {
   document.body.appendChild(a);
   a.click();
   setTimeout(function () { try { URL.revokeObjectURL(a.href); a.remove(); } catch (e) {} }, 5000);
+}
+function pdfExportRun() {
+  toast('بجهّز ملف الـPDF…');
+  pdfJpegPages(exportBackupHTML(), function (pages) {
+    if (!pages || !pages.length) { toast('مش قادر أجهّز الملف — جرّب «طباعة الباك أب»'); return; }
+    var blob = new Blob([pdfBuild(pages)], { type: 'application/pdf' });
+    var name = pdfShareName();
+    pdfDownload(blob, name);
+    toast('الملف اتنزّل: ' + name);
+  });
 }
 function pdfShareRun() {
   toast('بجهّز الملف…');
