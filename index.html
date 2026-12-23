@@ -654,7 +654,8 @@ function matLedger(id) {
     var label, sub = '';
     if (mv.docId) {
       var d = docById(mv.docId);
-      label = (mv.docKind === 'invoice' ? 'فاتورة' : 'أمر توريد') + (d ? ' #' + d.no : '');
+      var docTxt = (mv.docKind === 'invoice' ? 'فاتورة' : 'أمر توريد') + (d ? ' #' + d.no : '');
+      label = mvIsGenerated(mv) ? docTxt : ((mv.reason || (mv.kind === 'in' ? 'توريد مواد' : 'صرف مواد')) + ' — ' + docTxt);
       sub = d ? partyName(d.partyId) : '';
     } else {
       label = mv.reason || (mv.kind === 'in' ? 'توريد مواد' : 'صرف مواد');
@@ -680,16 +681,27 @@ function applyDocStock(d) {
     state.matMoves.push({
       id: uid('mv'), date: d.date, materialId: m.id, kind: d.kind === 'supply' ? 'in' : 'out',
       qty: r2(q), cost: num(l.price), docId: d.id, docKind: d.kind, partyId: d.partyId,
-      reason: '', note: '', voucherId: '', expenseId: '', createdAt: nowISO()
+      reason: '', note: '', voucherId: '', expenseId: '', src: 'doc', createdAt: nowISO()
     });
     /* 21-12-2026: سعر أمر التوريد بيتسجل سعر شراء في الحركة بس، ومش بيلمس سعر البيع m.cost */
     added++;
   });
   return added;
 }
+/* 23-12-2026: بيمسح بس الحركات اللي المستند ولّدها من بنوده.
+   أي إذن صرف يدوي اتعمل واتربط بمستند بيفضل زي ما هو — بنستثنيه بالـsrc،
+   ولو الحركة قديمة من غير src بنعرفها إنها مولّدة لما تكون من غير سبب/سند/مصروف/ملاحظة. */
+function mvIsGenerated(mv) {
+  if (!mv || !mv.docId) return false;
+  if (mv.src === 'doc') return true;
+  if (mv.src === 'manual') return false;
+  return !mv.reason && !mv.voucherId && !mv.expenseId && !mv.note;
+}
 function clearDocStock(docId) {
   var before = state.matMoves.length;
-  state.matMoves = state.matMoves.filter(function (mv) { return mv.docId !== docId; });
+  state.matMoves = state.matMoves.filter(function (mv) {
+    return !(mv.docId === docId && mvIsGenerated(mv));
+  });
   return before - state.matMoves.length;
 }
 function docLines(d) { return Array.isArray(d.lines) ? d.lines : []; }
@@ -714,9 +726,12 @@ function buildAlloc() {
     byParty[d.partyId].push(d);
   });
   Object.keys(byParty).forEach(function (k) { byParty[k].sort(allocOrder); });
+  var paidMat = {};
+  state.matMoves.forEach(function (mv) { if (mv.voucherId) paidMat[mv.voucherId] = 1; });
   state.vouchers.slice().sort(allocOrder).forEach(function (v) {
     var docs = byParty[v.partyId];
     if (!docs || !docs.length) return;
+    if (paidMat[v.id]) return;   /* سند صرف لشراء مواد — مش سداد أمر توريد */
     if (v.proformaId && !v.invoiceId) return;   /* عربون محتجز على أمر تشغيل، مش سداد فاتورة */
     var want = v.kind === 'in' ? 'invoice' : 'supply';
     var rem = r2(num(v.amount));
@@ -808,7 +823,16 @@ function partyBalance(id) {
   var b = num(p.opening);
   state.invoices.forEach(function (d) { if (docSidePartyId(d) === id) b += docDelta(d); });
   state.vouchers.forEach(function (v) { if (v.partyId === id) b += voucherDelta(v); });
+  /* 23-12-2026: شراء مواد بالأجل — إذن إضافة مواد على مورد من غير سند صرف = مديونية عليه */
+  state.matMoves.forEach(function (mv) { if (mv.partyId === id) b += matMoveDelta(mv); });
   return r2(b);
+}
+function matMoveDelta(mv) {
+  if (!mv || mv.kind !== 'in' || mv.voucherId) return 0;
+  var p = party(mv.partyId); if (!p) return 0;
+  var v = r2(num(mv.qty) * num(mv.cost));
+  if (!(v > 0)) return 0;
+  return p.kind === 'supplier' ? v : 0;
 }
 
 function ledger(id) {
@@ -822,6 +846,17 @@ function ledger(id) {
     out.push({
       date: d.date, ts: d.createdAt || '', label: (d.kind === 'invoice' ? 'فاتورة' : 'أمر توريد') + ' رقم ' + d.no,
       sub: 'الإجمالي ' + money(docTotal(d)), delta: docDelta(d), ref: 'doc', id: d.id, kind: d.kind
+    });
+  });
+  state.matMoves.forEach(function (mv) {
+    if (mv.partyId !== id) return;
+    var dv = matMoveDelta(mv);
+    if (!dv) return;
+    var mm = materialById(mv.materialId);
+    out.push({
+      date: mv.date, ts: mv.createdAt || '',
+      label: 'توريد مواد' + (mm ? ' - ' + mm.code + ' ' + mm.name : ''),
+      sub: fmtQty(mv.qty) + ' × ' + fmtN(mv.cost) + ' (بالأجل)', delta: dv, ref: 'mv', id: mv.id
     });
   });
   state.vouchers.forEach(function (v) {
@@ -3294,6 +3329,12 @@ function docAccountFigures(d) {
   }
   return out;
 }
+function balDirText(p, b) {
+  var isC = p && p.kind === 'customer';
+  if (b > 0.004) return isC ? 'مطلوب منه' : 'مطلوب له';
+  if (b < -0.004) return isC ? 'له عندنا' : 'دفعة مقدمة عند المورد';
+  return 'الحساب مظبوط';
+}
 function accDirText(p, b) {
   var isC = p && p.kind === 'customer';
   if (b > 0.004) return isC ? 'عليه' : 'له';
@@ -3436,7 +3477,7 @@ function statementHTML(id) {
     '<div class="d-parties"><div class="d-box"><div class="k">' + (isC ? 'العميل' : 'المورد') + '</div><div class="v">' + esc(p.name) + '</div>' +
     (p.phone ? '<div>ت: ' + esc(p.phone) + '</div>' : '') + (p.address ? '<div>' + esc(p.address) + '</div>' : '') + '</div>' +
     '<div class="d-box"><div class="k">الرصيد الحالي</div><div class="v" style="font-size:15px">' + money(Math.abs(bal)) + '</div>' +
-    '<div>' + (bal > 0 ? (isC ? 'مطلوب منه' : 'مطلوب له') : bal < 0 ? (isC ? 'له عندنا' : 'علينا له بالسالب') : 'الحساب مظبوط') + '</div></div></div>' +
+    '<div>' + balDirText(p, bal) + '</div></div></div>' +
     '<table><thead><tr><th style="width:70px">التاريخ</th><th>البيان</th><th style="width:66px">عليه</th><th style="width:66px">له</th><th style="width:74px">الرصيد</th></tr></thead>' +
     '<tbody>' + (rows || '<tr><td colspan="5" class="c">مفيش حركات</td></tr>') + '</tbody></table>' +
     '<div class="d-words">' + esc(tafqitAmount(Math.abs(bal))) + '</div>' +
@@ -3929,7 +3970,7 @@ function saveMatMove(kind) {
   var before = stockOf(m);
   var mv = {
     id: uid('mv'), date: date, materialId: m.id, kind: kind, qty: qty, cost: price,
-    docId: '', docKind: '', partyId: '', reason: '', note: note, voucherId: '', expenseId: '', createdAt: nowISO()
+    docId: '', docKind: '', partyId: '', reason: '', note: note, voucherId: '', expenseId: '', src: 'manual', createdAt: nowISO()
   };
   var done = [];
 
@@ -3955,7 +3996,8 @@ function saveMatMove(kind) {
   } else {
     var doc = $('#mvDoc') && $('#mvDoc').value ? docById($('#mvDoc').value) : null;
     if (doc) {
-      mv.docId = doc.id; mv.docKind = doc.kind; mv.partyId = doc.partyId; mv.reason = '';
+      mv.docId = doc.id; mv.docKind = doc.kind; mv.partyId = doc.partyId;
+      mv.reason = ($('#mvReason') && $('#mvReason').value) || 'صرف مواد';
     } else {
       mv.reason = $('#mvReason').value || 'صرف مواد';
     }
@@ -3985,7 +4027,7 @@ function delMatMove(id) {
   var mv = null;
   state.matMoves.forEach(function (x) { if (x.id === id) mv = x; });
   if (!mv) return;
-  if (mv.docId) { toast('الحركة دي جاية من مستند — عدّل المستند نفسه'); return; }
+  if (mv.docId && mvIsGenerated(mv)) { toast('الحركة دي جاية من مستند — عدّل المستند نفسه'); return; }
   var extra = (mv.voucherId || mv.expenseId) ? '\nهيتشال معاها السند أو المصروف اللي اتعمل معاها.' : '';
   if (!confirm('حذف الحركة؟' + extra)) return;
   if (mv.voucherId) state.vouchers = state.vouchers.filter(function (v) { return v.id !== mv.voucherId; });
@@ -5173,7 +5215,7 @@ function stmtCalc(pid, from, to) {
     p: p, isC: isC, from: from, to: to, rows: rows,
     opening: r2(opening), charge: charge, pay: pay, closing: closing,
     count: rows.length, hasRange: !!(from || to), showOpening: r2(opening) !== 0,
-    balSub: closing > 0 ? (isC ? 'مطلوب منه' : 'مطلوب له') : closing < 0 ? (isC ? 'له عندنا' : 'علينا له') : 'الحساب مظبوط',
+    balSub: balDirText(p, closing),
     periodText: (!from && !to) ? 'كل الحركات حتى ' + fmtDate(todayStr())
       : (from && to ? 'من ' + fmtDate(from) + ' إلى ' + fmtDate(to)
         : from ? 'من ' + fmtDate(from) + ' لحد ' + fmtDate(todayStr())
@@ -6604,7 +6646,9 @@ function delDoc(id) {
   var d = docById(id); if (!d) return;
   var linked = state.vouchers.filter(function (v) { return v.invoiceId === id; });
   var dep = linked.filter(function (v) { return v.proformaId; });
+  var manualMv = state.matMoves.filter(function (mv) { return mv.docId === id && !mvIsGenerated(mv); });
   var msg = 'حذف ' + (d.kind === 'invoice' ? 'الفاتورة' : 'أمر التوريد') + ' #' + d.no + '؟' +
+    (manualMv.length ? '\nفيه ' + manualMv.length + ' حركة مخزن يدوية مربوطة بالمستند — هتفضل زي ما هي.' : '') +
     (linked.length - dep.length ? '\nهيتشال معاه ' + (linked.length - dep.length) + ' سند مرتبط.' : '') +
     (dep.length ? '\nالعربون هيرجع لأمر التشغيل كرصيد على حساب العميل.' : '');
   if (!confirm(msg)) return;
