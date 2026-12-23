@@ -2467,12 +2467,35 @@ function sheetVoucher(id, kind, partyId) {
     (v ? '<div style="margin-top:14px"><button class="btn sm danger block" data-act="del-voucher" data-id="' + v.id + '">حذف السند</button></div>' : '');
   openSheet((v ? 'تعديل ' : '') + (isIn ? 'سند قبض' : 'سند صرف'), body,
     '<button class="btn block" data-act="save-voucher" data-id="' + (v ? v.id : '') + '" data-kind="' + kind + '">حفظ</button>');
+  vSheetId = v ? v.id : '';
   var vpv = $('#vPrev');
-  if (vpv) vpv.innerHTML = voucherPreviewHTML(sel, v ? v.amount : '');
+  if (vpv) vpv.innerHTML = voucherPrevAll(sel, v ? v.amount : '');
 }
 
 /* معاينة توزيع السند على المستندات المفتوحة بالأقدم */
 var vSheetKind = 'in';
+var vSheetId = '';
+
+/* 23-12-2026: رصيد الطرف بعد السند — بيتحسب من الرصيد الحالي مع تطبيق السند نفسه */
+function voucherBalAfter(partyId, amount, kind, vid) {
+  var p = party(partyId);
+  if (!p) return null;
+  var amt = r2(num(amount));
+  if (!(amt > 0)) return null;
+  var bal = partyBalance(partyId);
+  if (vid) { var old = voucherById(vid); if (old && old.partyId === partyId) bal = r2(bal - voucherDelta(old)); }
+  var delta = (p.kind === 'customer') ? (kind === 'in' ? -amt : amt) : (kind === 'in' ? amt : -amt);
+  return { p: p, bal: r2(bal), delta: delta, after: r2(bal + delta) };
+}
+function voucherBalLine(partyId, amount, kind, vid) {
+  var r = voucherBalAfter(partyId, amount, kind, vid);
+  if (!r) return '';
+  return '<div style="margin-top:6px;font-weight:700">رصيد ' + esc(r.p.name) + ' بعد السند: ' +
+    fmtN(Math.abs(r.after)) + ' <span style="color:#0f5b4a">' + balDirText(r.p, r.after) + '</span></div>';
+}
+function voucherPrevAll(partyId, amount) {
+  return voucherPreviewHTML(partyId, amount) + voucherBalLine(partyId, amount, vSheetKind, vSheetId);
+}
 function voucherPreviewHTML(partyId, amount) {
   var isIn = vSheetKind === 'in';
   var p = party(partyId);
@@ -3456,9 +3479,17 @@ function voucherHTML(v) {
     '<tr><td>' + esc(v.note || (isIn ? 'مبلغ مقبوض' : 'مبلغ مصروف')) + '</td><td class="n">' + fmtN(v.amount) + '</td></tr>' +
     '</tbody></table>' +
     '<div class="d-words">' + esc(tafqitAmount(v.amount)) + '</div>' +
+    voucherBalDocHTML(v) +
     '<div class="d-sign"><div>' + (isIn ? 'توقيع المستلم' : 'توقيع المستلم') + '</div><div>توقيع المسؤول</div></div>' +
     dFoot() + '</div>';
   return h;
+}
+
+function voucherBalDocHTML(v) {
+  var r = voucherBalAfter(v.partyId, v.amount, v.kind, v.id);
+  if (!r) return '';
+  return '<div class="d-range" style="font-size:13px;font-weight:700">رصيد ' + esc(r.p.name) + ' بعد السند: ' +
+    fmtN(Math.abs(r.after)) + ' ' + balDirText(r.p, r.after) + '</div>';
 }
 
 function statementHTML(id) {
@@ -6807,7 +6838,7 @@ function bind() {
     if (SEARCH_STATE[t.id]) { searchState(t.id, t.value); queueSearch(t.id); return; }
     if (t.id === 'mvQty' || t.id === 'mvPrice') { updateMvTotals($('#mvExp') ? 'out' : 'in', ''); return; }
     if (t.id === 'dDiscount' || t.id === 'dPaid') { updateDocTotals(); return; }
-    if (t.id === 'vAmount') { var vpA = $('#vPrev'); if (vpA) vpA.innerHTML = voucherPreviewHTML($('#vParty') ? $('#vParty').value : '', t.value); return; }
+    if (t.id === 'vAmount') { var vpA = $('#vPrev'); if (vpA) vpA.innerHTML = voucherPrevAll($('#vParty') ? $('#vParty').value : '', t.value); return; }
     if (t.dataset && t.dataset.li !== undefined && draft) {
       var i = num(t.dataset.li), f = t.dataset.lf;
       if (draft.lines[i]) { draft.lines[i][f] = t.value; }
@@ -6830,7 +6861,7 @@ function bind() {
     if (!t) return;
     if (t.id === 'plValid') { plState.valid = t.value || ''; var pls = $('#plSum'); if (pls) pls.innerHTML = plSumHTML(); return; }
     if (t.id === 'cashFrom') { ui.cashFrom = t.value; render(); return; }
-    if (t.id === 'vParty') { var vpB = $('#vPrev'); if (vpB) vpB.innerHTML = voucherPreviewHTML(t.value, $('#vAmount') ? $('#vAmount').value : ''); return; }
+    if (t.id === 'vParty') { var vpB = $('#vPrev'); if (vpB) vpB.innerHTML = voucherPrevAll(t.value, $('#vAmount') ? $('#vAmount').value : ''); return; }
     if (t.id === 'mvMat') {
       var mm = materialById(t.value);
       if (mm && $('#mvPrice')) { $('#mvPrice').value = num(mm.cost) ? fmtN(mm.cost) : ''; }
