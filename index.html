@@ -1336,14 +1336,20 @@ function renderTabs() {
 }
 
 function render() {
-  /* 23-12-2026: لو البحث مفتوح والكيبورد شغال، منسيبش الفوكس يضيع لو الشاشة اتعادت */
+  /* 23-12-2026: لو البحث مفتوح، منلمسش خانته ولا نكتب فيها حاجة من بره. */
   var __aEl = document.activeElement;
-  var __keep = (__aEl && __aEl.id && SEARCH_MAP[__aEl.id]) ? { id: __aEl.id, pos: __aEl.selectionStart } : null;
+  var __keep = (__aEl && __aEl.id && SEARCH_STATE[__aEl.id]) ? { id: __aEl.id, pos: __aEl.selectionStart, val: __aEl.value, screen: ui.screen } : null;
   renderTop();
   renderTabs();
   $$('.screen').forEach(function (s) { s.classList.toggle('active', s.id === 's-' + ui.screen); });
   var map = { home: viewHome, cash: viewCash, docs: viewDocs, store: viewStore, accounts: viewAccounts, more: viewMore };
   var host = $('#s-' + ui.screen);
+  if (__keep && __keep.screen === ui.screen && host.contains(__aEl)) {
+    /* نفس الشاشة والبحث شغال: نحدّث القايمة بس، والخانة زي ما هي */
+    refreshSearchList(__keep.id);
+    $('#fab').style.display = (ui.screen === 'more' || ui.screen === 'home') ? 'none' : 'flex';
+    return;
+  }
   host.innerHTML = (map[ui.screen] || viewHome)();
   if (!storeOk) {
     host.insertAdjacentHTML('afterbegin',
@@ -1353,41 +1359,44 @@ function render() {
   $('#fab').style.display = (ui.screen === 'more' || ui.screen === 'home') ? 'none' : 'flex';
   if (__keep) {
     var __nEl = document.getElementById(__keep.id);
-    if (__nEl && document.activeElement !== __nEl) {
+    if (__nEl) {
+      try { __nEl.value = __keep.val; } catch (e) {}
       try { __nEl.focus(); if (__keep.pos !== null) __nEl.setSelectionRange(__keep.pos, __keep.pos); } catch (e) {}
     }
   }
 }
 
-/* 23-12-2026: البحث المباشر كان بيعيد بناء القايمة مع كل حرف. على الموبايل ده كان بيقفل
-   الكيبورد (بالذات مع الكتابة العربية اللي بتمر بمرحلة تركيب composition)، لأن الـ IME
-   بيلغي التركيب لما الـ DOM يتغير تحته. دلوقتي: التحديث مؤجّل 100 مللي، ومتوقف خالص
-   أثناء التركيب، وبعد التحديث بنرجّع الفوكس والمكان لو اتغيّروا. */
+/* 23-12-2026: خانة البحث هي المصدر الوحيد لقيمتها.
+   - النص بيتخزن في الحالة فورًا مع كل حرف (مش مؤجّل)، فأي إعادة رسم بتلاقي النص كامل ومفيش حرف بيتمسح.
+   - إعادة بناء القايمة تحت الخانة بس هي اللي مؤجّلة 100 مللي، ومتوقفة أثناء تركيب الحرف (composition).
+   - الخانة نفسها مبنيعملهاش أي كتابة من بره.
+   - إعادة رسم الشاشة اللي فيها البحث: بنحدّث القايمة بس، والخانة ما بتتمسحش ولا بتتبني من جديد. */
 var sTimer = null, sComposing = false;
-var SEARCH_MAP = {
-  docSearch: function (v) { ui.docQ = v; var el = $('#docList'); if (el) el.innerHTML = docListHTML(); },
-  accSearch: function (v) { ui.accQ = v; var el = $('#partyList'); if (el) el.innerHTML = partyListHTML(); },
-  matSearch: function (v) { ui.matQ = v; var el = $('#matList'); if (el) el.innerHTML = matListHTML(); },
-  pickQ: function (v) { var el = $('#pickList'); if (el) el.innerHTML = pickListHTML(); },
-  qiQ: function (v) { qiState.q = v; qiState.limit = 80; var el = $('#qiList'); if (el) el.innerHTML = qiListHTML(); }
+var SEARCH_STATE = {
+  docSearch: function (v) { ui.docQ = v; },
+  accSearch: function (v) { ui.accQ = v; },
+  matSearch: function (v) { ui.matQ = v; },
+  pickQ: function () { },
+  qiQ: function (v) { qiState.q = v; qiState.limit = 80; }
 };
-function applySearch(id) {
-  var inp = document.getElementById(id), fn = SEARCH_MAP[id];
-  if (!inp || !fn) return;
-  var had = document.activeElement === inp, pos = inp.selectionStart;
-  fn(inp.value);
-  if (had && document.activeElement !== inp) { try { inp.focus(); } catch (e) {} }
-  if (had && pos !== null && document.activeElement === inp) { try { inp.setSelectionRange(pos, pos); } catch (e) {} }
-}
+var SEARCH_LIST = {
+  docSearch: function () { var el = $('#docList'); if (el) el.innerHTML = docListHTML(); },
+  accSearch: function () { var el = $('#partyList'); if (el) el.innerHTML = partyListHTML(); },
+  matSearch: function () { var el = $('#matList'); if (el) el.innerHTML = matListHTML(); },
+  pickQ: function () { var el = $('#pickList'); if (el) el.innerHTML = pickListHTML(); },
+  qiQ: function () { var el = $('#qiList'); if (el) el.innerHTML = qiListHTML(); }
+};
+function searchState(id, val) { var fn = SEARCH_STATE[id]; if (fn) fn(val); }
+function refreshSearchList(id) { var fn = SEARCH_LIST[id]; if (fn) fn(); }
 function queueSearch(id) {
   if (sComposing) return;
   clearTimeout(sTimer);
-  sTimer = setTimeout(function () { applySearch(id); }, 100);
+  sTimer = setTimeout(function () { refreshSearchList(id); }, 100);
 }
 function flushSearch(id) {
-  if (!SEARCH_MAP[id]) return;
+  if (!SEARCH_STATE[id]) return;
   clearTimeout(sTimer);
-  applySearch(id);
+  refreshSearchList(id);
 }
 
 /* ---------- shared rows ---------- */
@@ -6601,21 +6610,22 @@ function bind() {
   });
 
   document.addEventListener('compositionstart', function (e) {
-    if (e.target && SEARCH_MAP[e.target.id]) sComposing = true;
+    if (e.target && SEARCH_STATE[e.target.id]) sComposing = true;
   }, true);
   document.addEventListener('compositionend', function (e) {
-    if (!e.target || !SEARCH_MAP[e.target.id]) return;
+    if (!e.target || !SEARCH_STATE[e.target.id]) return;
     sComposing = false;
+    searchState(e.target.id, e.target.value);
     flushSearch(e.target.id);
   }, true);
   document.addEventListener('focusout', function (e) {
-    if (e.target && SEARCH_MAP[e.target.id]) flushSearch(e.target.id);
+    if (e.target && SEARCH_STATE[e.target.id]) { searchState(e.target.id, e.target.value); flushSearch(e.target.id); }
   }, true);
 
   document.addEventListener('input', function (e) {
     var t = e.target;
     if (!t) return;
-    if (SEARCH_MAP[t.id]) { queueSearch(t.id); return; }
+    if (SEARCH_STATE[t.id]) { searchState(t.id, t.value); queueSearch(t.id); return; }
     if (t.id === 'mvQty' || t.id === 'mvPrice') { updateMvTotals($('#mvExp') ? 'out' : 'in', ''); return; }
     if (t.id === 'dDiscount' || t.id === 'dPaid') { updateDocTotals(); return; }
     if (t.id === 'vAmount') { var vpA = $('#vPrev'); if (vpA) vpA.innerHTML = voucherPreviewHTML($('#vParty') ? $('#vParty').value : '', t.value); return; }
