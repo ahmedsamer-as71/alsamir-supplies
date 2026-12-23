@@ -84,6 +84,13 @@ h1,h2,h3,h4{margin:0; font-weight:700}
 .stat .val{font-size:17px; font-weight:700; margin-top:2px}
 .stat .val.out{color:var(--out)}
 .stat .val.in{color:var(--in)}
+.badge.part{background:#fdf1dd; color:#a4711f}
+.hero.inline{box-shadow:none; margin:0 0 6px}
+.tot-row{display:flex; align-items:center; justify-content:space-between; gap:10px; padding:11px 2px; border-top:1px solid var(--line); cursor:pointer}
+.tot-row .k{font-size:13px; color:var(--muted); font-weight:700}
+.tot-row .v{font-size:16px; font-weight:700}
+.tot-row .v.in{color:var(--in)}
+.tot-row .v.out{color:var(--out)}
 .quick{display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:12px}
 .quick button{
   background:var(--card); border:0; border-radius:14px; padding:10px 2px 8px; box-shadow:var(--shadow);
@@ -560,6 +567,7 @@ function load() {
 }
 
 function save() {
+  allocCache = null;
   state.meta.updatedAt = nowISO();
   if (storeOk) {
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
@@ -684,10 +692,81 @@ function clearDocStock(docId) {
 function docLines(d) { return Array.isArray(d.lines) ? d.lines : []; }
 function docSub(d) { return r2(docLines(d).reduce(function (s, l) { return s + num(l.qty) * num(l.price); }, 0)); }
 function docTotal(d) { return r2(docSub(d) - num(d.discount)); }
+/* 23-12-2026: سداد المستندات بالأقدم (FIFO).
+   التحصيل بيتوزّع على فواتير العميل من الأقدم للأحدث، والدفعة على أوامر توريد المورد من الأقدم للأحدث.
+   الحساب بيتم وقت القراءة من السندات والمستندات المخزنة: بيشتغل بأثر رجعي على أي بيانات قديمة،
+   وبيتصحح لوحده لو اتعدّل أو اتشال سند. مفيش أي تعديل على البيانات المحفوظة. */
+var allocCache = null;
+function allocOrder(a, b) {
+  if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+  var ac = a.createdAt || '', bc = b.createdAt || '';
+  if (ac !== bc) return ac < bc ? -1 : 1;
+  return num(a.no) - num(b.no);
+}
+function buildAlloc() {
+  var map = {}, byParty = {};
+  state.invoices.forEach(function (d) {
+    if (d.kind !== 'invoice' && d.kind !== 'supply') return;
+    if (!byParty[d.partyId]) byParty[d.partyId] = [];
+    byParty[d.partyId].push(d);
+  });
+  Object.keys(byParty).forEach(function (k) { byParty[k].sort(allocOrder); });
+  state.vouchers.slice().sort(allocOrder).forEach(function (v) {
+    var docs = byParty[v.partyId];
+    if (!docs || !docs.length) return;
+    if (v.proformaId && !v.invoiceId) return;   /* عربون محتجز على أمر تشغيل، مش سداد فاتورة */
+    var want = v.kind === 'in' ? 'invoice' : 'supply';
+    var rem = r2(num(v.amount));
+    if (!(rem > 0)) return;
+    var used = {};
+    if (v.invoiceId) {
+      for (var i = 0; i < docs.length; i++) {
+        if (docs[i].id !== v.invoiceId) continue;
+        used[docs[i].id] = 1;
+        if (docs[i].kind === want) {
+          var d0 = r2(docTotal(docs[i]) - num(map[docs[i].id]));
+          if (d0 > 0) { var t0 = Math.min(rem, d0); map[docs[i].id] = r2(num(map[docs[i].id]) + t0); rem = r2(rem - t0); }
+        }
+        break;
+      }
+    }
+    for (var j = 0; j < docs.length && rem > 0; j++) {
+      var d = docs[j];
+      if (used[d.id] || d.kind !== want) continue;
+      var dd = r2(docTotal(d) - num(map[d.id]));
+      if (dd <= 0) continue;
+      var tk = Math.min(rem, dd);
+      map[d.id] = r2(num(map[d.id]) + tk);
+      rem = r2(rem - tk);
+    }
+  });
+  return map;
+}
 function docPaid(d) {
-  return r2(state.vouchers.filter(function (v) { return v.invoiceId === d.id; }).reduce(function (s, v) { return s + num(v.amount); }, 0));
+  if (!allocCache) allocCache = buildAlloc();
+  return r2(num(allocCache[d.id]));
 }
 function docDue(d) { return r2(docTotal(d) - docPaid(d)); }
+function docState(d) {
+  var t = docTotal(d), p = docPaid(d);
+  if (p <= 0.004) return t <= 0.004 ? 'paid' : 'none';
+  return p >= t - 0.004 ? 'paid' : 'part';
+}
+function openDocNos(partyId, kind) {
+  var o = {};
+  state.invoices.forEach(function (d) {
+    if (d.partyId === partyId && d.kind === kind && docDue(d) > 0.004) o[d.id] = d.no;
+  });
+  return o;
+}
+/* الإجماليات اللي بتظهر في الرئيسية */
+function homeTotals() {
+  var sales = 0, coll = 0, spent = 0;
+  state.invoices.forEach(function (d) { if (d.kind === 'invoice') sales += docTotal(d); });
+  state.vouchers.forEach(function (v) { if (v.kind === 'in') coll += num(v.amount); else spent += num(v.amount); });
+  state.expenses.forEach(function (e) { spent += num(e.amount); });
+  return { sales: r2(sales), coll: r2(coll), spent: r2(spent), cash: cashBalance() };
+}
 
 /* 21-12-2026: المستند بيفضل على جانبه الصح جوه الحساب المربوط.
    لو الـpartyId اتحوّل بالغلط للجانب التاني (عميل بدل مورد أو العكس)، البرنامج
@@ -1282,8 +1361,10 @@ function moveRow(m) {
 }
 
 function docRow(d) {
-  var due = docDue(d);
-  var badge = due <= 0.004 ? '<span class="badge paid">مدفوع</span>' : '<span class="badge due">متبقي ' + fmtN(due) + '</span>';
+  var due = docDue(d), st = docState(d), fem = d.kind === 'invoice';
+  var badge = st === 'paid' ? '<span class="badge paid">' + (fem ? 'مسددة' : 'مسدد') + '</span>'
+    : st === 'part' ? '<span class="badge part">' + (fem ? 'مسددة جزئياً' : 'مسدد جزئياً') + ' · متبقي ' + fmtN(due) + '</span>'
+    : '<span class="badge due">' + (fem ? 'غير مسددة' : 'غير مسدد') + ' · متبقي ' + fmtN(due) + '</span>';
   return '<div class="row" data-act="open-doc" data-id="' + d.id + '">' +
     '<div class="row-main"><div class="row-t">' + esc(partyName(d.partyId)) + ' · #' + d.no + '</div>' +
     '<div class="row-s">' + fmtDate(d.date) + ' ' + badge + '</div></div>' +
@@ -1344,10 +1425,15 @@ function viewHome() {
 
   h += bkHomeHTML();
 
-  h += '<div class="hero"><div class="lbl">رصيد الخزنة</div>' +
-    '<div class="amt tnum">' + fmtN(bal) + ' <small>ج.م</small></div>' +
-    '<div class="sub"><span>داخل <b class="tnum">' + fmtN(inSum) + '</b></span>' +
-    '<span>خارج <b class="tnum">' + fmtN(outSum + expSum) + '</b></span></div></div>';
+  /* 23-12-2026: الإجماليات — إجمالي المبيعات والتحصيلات والمصاريف ورصيد الخزنة */
+  var ht = homeTotals();
+  h += '<div class="card"><div class="card-h"><h3>الإجماليات</h3><span class="muted" style="font-size:12px">كل الفترة</span></div>' +
+    '<div class="hero inline"><div class="lbl">رصيد الخزنة</div>' +
+    '<div class="amt tnum">' + fmtN(ht.cash) + ' <small>ج.م</small></div></div>' +
+    '<div class="tot-row" data-act="go-docs" data-t="invoice"><span class="k">إجمالي المبيعات</span><span class="v tnum">' + fmtN(ht.sales) + '</span></div>' +
+    '<div class="tot-row" data-act="go" data-screen="cash"><span class="k">إجمالي التحصيلات</span><span class="v in tnum">' + fmtN(ht.coll) + '</span></div>' +
+    '<div class="tot-row" data-act="go" data-screen="cash"><span class="k">إجمالي المصاريف</span><span class="v out tnum">' + fmtN(ht.spent) + '</span></div>' +
+    '</div>';
   h += bkLineHTML();
   h += cloudHomeChip();
 
@@ -2260,6 +2346,7 @@ function sheetVoucher(id, kind, partyId) {
   kind = v ? v.kind : kind;
   var sel = v ? (v.partyId || '') : (partyId || '');
   var isIn = kind === 'in';
+  vSheetKind = kind;
   var custOpts = state.parties.filter(function (p) { return p.kind === 'customer'; }).map(function (p) {
     return '<option value="' + p.id + '"' + (sel === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>';
   }).join('');
@@ -2282,9 +2369,34 @@ function sheetVoucher(id, kind, partyId) {
       }).join('') + '</select></div>' +
     '<div class="field"><label>البيان</label><input class="input" id="vNote" value="' + esc(v ? v.note : '') + '" placeholder="' + (isIn ? 'مثال: دفعة من حساب سابق' : 'مثال: إيجار المحل') + '"></div>' +
     '<div class="hint">' + (isIn ? 'سند قبض: فلوس داخلة للخزنة.' : 'سند صرف: فلوس خارجة من الخزنة.') + ' لو اخترت حساب عميل أو مورد هيتسجل عليه تلقائيًا.</div>' +
+    '<div class="hint" id="vPrev" style="background:#f7faf8;border:1px solid #e4eae7;border-radius:10px;padding:8px 10px"></div>' +
     (v ? '<div style="margin-top:14px"><button class="btn sm danger block" data-act="del-voucher" data-id="' + v.id + '">حذف السند</button></div>' : '');
   openSheet((v ? 'تعديل ' : '') + (isIn ? 'سند قبض' : 'سند صرف'), body,
     '<button class="btn block" data-act="save-voucher" data-id="' + (v ? v.id : '') + '" data-kind="' + kind + '">حفظ</button>');
+  var vpv = $('#vPrev');
+  if (vpv) vpv.innerHTML = voucherPreviewHTML(sel, v ? v.amount : '');
+}
+
+/* معاينة توزيع السند على المستندات المفتوحة بالأقدم */
+var vSheetKind = 'in';
+function voucherPreviewHTML(partyId, amount) {
+  var isIn = vSheetKind === 'in';
+  var p = party(partyId);
+  var what = isIn ? 'فاتورة' : 'أمر توريد';
+  if (!p) return 'اختار الحساب عشان تشوف المبلغ هيتوزّع على أنهي ' + (isIn ? 'فواتير' : 'أوامر توريد') + '، من الأقدم للأحدث.';
+  var want = isIn ? 'invoice' : 'supply';
+  var docs = state.invoices.filter(function (d) { return d.partyId === partyId && d.kind === want; })
+    .sort(allocOrder).filter(function (d) { return docDue(d) > 0.004; });
+  if (!docs.length) return 'مفيش ' + (isIn ? 'فواتير' : 'أوامر توريد') + ' مفتوحة على حساب ' + esc(p.name) + ' — المبلغ هيفضل دفعة مقدمة على الحساب.';
+  var rem = r2(num(amount));
+  if (!(rem > 0)) return 'على حساب ' + esc(p.name) + ': ' + docs.length + ' ' + what + ' مفتوح. اكتب المبلغ عشان تشوف التوزيع.';
+  var parts = [];
+  for (var i = 0; i < docs.length && rem > 0; i++) {
+    var d = docs[i], due = docDue(d), take = Math.min(rem, due);
+    rem = r2(rem - take);
+    parts.push('#' + d.no + ' ' + fmtN(take) + (take >= due - 0.004 ? ' (سداد كامل)' : ' (متبقي ' + fmtN(r2(due - take)) + ')'));
+  }
+  return 'هيتوزّع بالأقدم على: ' + parts.join(' · ') + (rem > 0.004 ? ' · الباقي ' + fmtN(rem) + ' دفعة مقدمة' : '');
 }
 
 /* ---------- expense form ---------- */
@@ -6178,6 +6290,7 @@ function saveVoucher(id, kind) {
   var partyId = $('#vParty').value;
   var method = $('#vMethod').value;
   var note = ($('#vNote').value || '').trim();
+  var wasOpen = (!id && partyId) ? openDocNos(partyId, kind === 'in' ? 'invoice' : 'supply') : null;
   if (id) {
     var v = voucherById(id); if (!v) return;
     v.date = date; v.amount = r2(amount); v.partyId = partyId; v.method = method; v.note = note;
@@ -6189,7 +6302,14 @@ function saveVoucher(id, kind) {
       partyId: partyId, method: method, note: note, invoiceId: '', createdAt: nowISO()
     });
   }
-  closeSheet(); save(); toast('تم حفظ السند');
+  closeSheet(); save();
+  var doneNote = '';
+  if (wasOpen) {
+    var newly = [];
+    state.invoices.forEach(function (d) { if (wasOpen[d.id] && docDue(d) <= 0.004) newly.push('#' + d.no); });
+    if (newly.length) doneNote = ' · اتسدد ' + (newly.length > 1 ? 'فواتير ' : '') + newly.join(', ');
+  }
+  toast('تم حفظ السند' + doneNote);
 }
 
 function saveParty(id, kind) {
@@ -6450,6 +6570,7 @@ function bind() {
     if (t.id === 'qiQ') { qiState.q = t.value; qiState.limit = 80; var qi2 = $('#qiList'); if (qi2) qi2.innerHTML = qiListHTML(); return; }
     if (t.id === 'mvQty' || t.id === 'mvPrice') { updateMvTotals($('#mvExp') ? 'out' : 'in', ''); return; }
     if (t.id === 'dDiscount' || t.id === 'dPaid') { updateDocTotals(); return; }
+    if (t.id === 'vAmount') { var vpA = $('#vPrev'); if (vpA) vpA.innerHTML = voucherPreviewHTML($('#vParty') ? $('#vParty').value : '', t.value); return; }
     if (t.dataset && t.dataset.li !== undefined && draft) {
       var i = num(t.dataset.li), f = t.dataset.lf;
       if (draft.lines[i]) { draft.lines[i][f] = t.value; }
@@ -6472,6 +6593,7 @@ function bind() {
     if (!t) return;
     if (t.id === 'plValid') { plState.valid = t.value || ''; var pls = $('#plSum'); if (pls) pls.innerHTML = plSumHTML(); return; }
     if (t.id === 'cashFrom') { ui.cashFrom = t.value; render(); return; }
+    if (t.id === 'vParty') { var vpB = $('#vPrev'); if (vpB) vpB.innerHTML = voucherPreviewHTML(t.value, $('#vAmount') ? $('#vAmount').value : ''); return; }
     if (t.id === 'mvMat') {
       var mm = materialById(t.value);
       if (mm && $('#mvPrice')) { $('#mvPrice').value = num(mm.cost) ? fmtN(mm.cost) : ''; }
