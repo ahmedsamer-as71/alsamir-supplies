@@ -1491,6 +1491,7 @@ function viewHome() {
     '<div class="tot-row" data-act="go" data-screen="cash"><span class="k">إجمالي المدفوعات</span><span class="v out tnum">' + fmtN(ht.paid) + '</span></div>' +
     '</div>';
   h += bkLineHTML();
+  h += shareLineHTML();
   h += cloudHomeChip();
 
   h += '<div class="stat-grid">' +
@@ -1700,6 +1701,7 @@ function viewMore() {
     ['cloud', 'المزامنة مع الكمبيوتر', cloudStatusText()],
     ['backup', 'النسخة الاحتياطية', state.meta.lastBackupAt ? 'آخر نسخة ' + fmtDate(state.meta.lastBackupAt.slice(0, 10)) : 'لسه ما اتعملتش'],
     ['export-pdf', 'تصدير PDF', 'باك أب كامل: الإجماليات · الفواتير · السندات · المصاريف · المخزن'],
+    ['share-pdf', 'مشاركة الـPDF', 'يبعت الملف على واتساب أو أي تطبيق'],
     ['install', 'تركيب التطبيق على الموبايل', 'خطوات مصوّرة بالكلام'],
     ['about', 'عن البرنامج', 'الإصدار 1.0']
   ];
@@ -3132,7 +3134,7 @@ function pdfSumHTML(rows) {
     return '<tr' + (r.g ? ' class="grand"' : '') + '><td class="k">' + r.k + '</td><td class="n">' + fmtN(r.v) + '</td></tr>';
   }).join('') + '</table></div>';
 }
-function exportBackupPDF() {
+function exportBackupHTML() {
   var ht = homeTotals();
   var today = todayStr();
   var stamp = nowISO().slice(11, 16);
@@ -3229,8 +3231,13 @@ function exportBackupPDF() {
       rMv || '<tr><td colspan="5" class="c">مفيش حركات مخزن</td></tr>'), true);
 
   h += dFoot() + '</div>';
+  return h;
+}
+
+function exportBackupPDF() {
+  var today = todayStr();
   var co = (state.settings.company || 'السمير').replace(/[\\/:*?"<>|]/g, ' ').trim();
-  printNow(h, co + ' - باك أب ' + today);
+  printNow(exportBackupHTML(), co + ' - باك أب ' + today);
 }
 
 function printNow(html, title) {
@@ -6121,6 +6128,7 @@ function handleAct(act, ds) {
     case 'lock': __applockSheet(); break;
     case 'backup': sheetBackup(); break;
     case 'export-pdf': exportBackupPDF(); break;
+    case 'share-pdf': pdfShareRun(); break;
     case 'cloud': cloudSheet(); break;
     case 'cloud-save-cfg':
       if (cloudSetCfg($('#clUrl').value, $('#clKey').value)) { closeSheet(); toast('اتظبط — سجّل دخول'); cloudSheet(); render(); }
@@ -7421,7 +7429,144 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     });
   } catch (e) {}
 }
+/* ===== 23-12-2026: مشاركة الـPDF كملف حقيقي على واتساب وغيره ===== */
+function pdfShareName() {
+  var nm = ((state.settings && state.settings.company) || 'ال-سمير');
+  nm = String(nm).replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, '-').replace(/^-+|-+$/g, '');
+  return nm + '-' + todayStr() + '.pdf';
+}
+function pdfAllCSS() {
+  var css = '', st = document.querySelectorAll('style');
+  for (var i = 0; i < st.length; i++) css += st[i].textContent || '';
+  return css;
+}
+function pdfJpegPages(html, cb) {
+  var W = 794;
+  var host = document.createElement('div');
+  host.setAttribute('dir', 'rtl');
+  host.style.cssText = 'position:fixed;left:-12000px;top:0;width:' + W + 'px;background:#fff';
+  var stEl = document.createElement('style');
+  stEl.textContent = pdfAllCSS();
+  host.appendChild(stEl);
+  var body = document.createElement('div');
+  body.innerHTML = html;
+  host.appendChild(body);
+  document.body.appendChild(host);
+  var totalH = Math.max(host.scrollHeight || 0, 600);
+  document.body.removeChild(host);
+  host.style.cssText = 'width:' + W + 'px;background:#fff';
+  var xhtml = new XMLSerializer().serializeToString(host);
+  var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + totalH + '">' +
+    '<foreignObject x="0" y="0" width="' + W + '" height="' + totalH + '">' + xhtml + '</foreignObject></svg>';
+  var img = new Image();
+  img.onload = function () {
+    var scale = 1.6;
+    var cv = document.createElement('canvas');
+    cv.width = Math.round(W * scale);
+    cv.height = Math.round(totalH * scale);
+    var ctx = cv.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.drawImage(img, 0, 0, cv.width, cv.height);
+    var pageH = Math.round(1123 * scale);
+    var pages = [];
+    for (var y = 0; y < cv.height; y += pageH) {
+      var hh = Math.min(pageH, cv.height - y);
+      var pc = document.createElement('canvas');
+      pc.width = cv.width; pc.height = pageH;
+      var pctx = pc.getContext('2d');
+      pctx.fillStyle = '#ffffff';
+      pctx.fillRect(0, 0, pc.width, pc.height);
+      pctx.drawImage(cv, 0, y, cv.width, hh, 0, 0, cv.width, hh);
+      pages.push({ url: pc.toDataURL('image/jpeg', 0.82), w: pc.width, h: pc.height });
+    }
+    cb(pages);
+  };
+  img.onerror = function () { cb(null); };
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+function pdfB64ToBytes(b64) {
+  var bin = atob(b64), out = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function pdfBuild(pages) {
+  var PW = 595.28, PH = 841.89, enc = new TextEncoder();
+  var parts = [], len = 0, offsets = {}, n = pages.length, totalObjs = 2 + n * 3;
+  function push(x) { var b = (x instanceof Uint8Array) ? x : enc.encode(x); parts.push(b); len += b.length; }
+  function startObj(id) { offsets[id] = len; push(id + ' 0 obj\n'); }
+  function endObj() { push('endobj\n'); }
+  push('%PDF-1.4\n');
+  startObj(1); push('<< /Type /Catalog /Pages 2 0 R >>\n'); endObj();
+  var kids = [];
+  for (var i = 0; i < n; i++) kids.push((3 + i * 3) + ' 0 R');
+  startObj(2); push('<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + n + ' >>\n'); endObj();
+  for (var j = 0; j < n; j++) {
+    var pid = 3 + j * 3, cid = pid + 1, iid = pid + 2;
+    startObj(pid);
+    push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + PW.toFixed(2) + ' ' + PH.toFixed(2) + '] /Resources << /XObject << /Im0 ' + iid + ' 0 R >> >> /Contents ' + cid + ' 0 R >>\n');
+    endObj();
+    var content = 'q ' + PW.toFixed(2) + ' 0 0 ' + PH.toFixed(2) + ' 0 0 cm /Im0 Do Q';
+    startObj(cid);
+    push('<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream\n');
+    endObj();
+    var bytes = pdfB64ToBytes(pages[j].url.split(',')[1]);
+    startObj(iid);
+    push('<< /Type /XObject /Subtype /Image /Width ' + pages[j].w + ' /Height ' + pages[j].h +
+      ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + bytes.length + ' >>\nstream\n');
+    push(bytes); push('\nendstream\n');
+    endObj();
+  }
+  var xrefAt = len;
+  var xref = 'xref\n0 ' + (totalObjs + 1) + '\n0000000000 65535 f \n';
+  for (var k = 1; k <= totalObjs; k++) {
+    var o = String(offsets[k] || 0);
+    while (o.length < 10) o = '0' + o;
+    xref += o + ' 00000 n \n';
+  }
+  push(xref);
+  push('trailer\n<< /Size ' + (totalObjs + 1) + ' /Root 1 0 R >>\nstartxref\n' + xrefAt + '\n%%EOF\n');
+  var out = new Uint8Array(len), pos = 0;
+  for (var p = 0; p < parts.length; p++) { out.set(parts[p], pos); pos += parts[p].length; }
+  return out;
+}
+function pdfDownload(blob, name) {
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(function () { try { URL.revokeObjectURL(a.href); a.remove(); } catch (e) {} }, 5000);
+}
+function pdfShareRun() {
+  toast('بجهّز الملف…');
+  var html = exportBackupHTML();
+  pdfJpegPages(html, function (pages) {
+    if (!pages || !pages.length) { toast('مش قادر أجهّز الملف — جرّب «تصدير PDF»'); return; }
+    var blob = new Blob([pdfBuild(pages)], { type: 'application/pdf' });
+    var name = pdfShareName(), file = null;
+    try { file = new File([blob], name, { type: 'application/pdf' }); } catch (e) { file = null; }
+    var can = false;
+    try { can = !!(file && navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { can = false; }
+    if (can) {
+      navigator.share({ files: [file], title: name }).catch(function () {
+        pdfDownload(blob, name);
+        toast('الملف اتنزّل — ابعته من مدير الملفات');
+      });
+    } else {
+      pdfDownload(blob, name);
+      toast('المتصفح ده مش بيدعم المشاركة — الملف اتنزّل');
+    }
+  });
+}
+
+function shareLineHTML() {
+  return '<div class="bk-line"><span>تبعت الباك أب على واتساب أو أي تطبيق كملف PDF</span>' +
+    '<button class="bk-go" data-act="share-pdf">مشاركة PDF</button></div>';
+}
+
 })();
+
 
 </script>
 </body>
