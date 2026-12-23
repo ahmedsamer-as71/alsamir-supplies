@@ -1699,6 +1699,7 @@ function viewMore() {
     ['lock', 'قفل البرنامج بكلمة مرور', __applockStatus()],
     ['cloud', 'المزامنة مع الكمبيوتر', cloudStatusText()],
     ['backup', 'النسخة الاحتياطية', state.meta.lastBackupAt ? 'آخر نسخة ' + fmtDate(state.meta.lastBackupAt.slice(0, 10)) : 'لسه ما اتعملتش'],
+    ['export-pdf', 'تصدير PDF', 'باك أب كامل: الإجماليات · الفواتير · السندات · المصاريف · المخزن'],
     ['install', 'تركيب التطبيق على الموبايل', 'خطوات مصوّرة بالكلام'],
     ['about', 'عن البرنامج', 'الإصدار 1.0']
   ];
@@ -3633,6 +3634,7 @@ function bkLineHTML() {
     ? 'آخر نسخة احتياطية: <b>' + esc(bkAgeText()) + '</b> · ' + esc(bkWhenText())
     : 'مفيش نسخة احتياطية لسه';
   return '<div class="bk-line"><span>' + txt + '</span>' +
+    '<button class="bk-go" data-act="export-pdf">تصدير PDF</button>' +
     '<button class="bk-go" data-act="do-backup">نسخة</button></div>';
 }
 
