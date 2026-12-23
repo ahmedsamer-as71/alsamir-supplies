@@ -386,6 +386,9 @@ h1,h2,h3,h4{margin:0; font-weight:700}
       <div class="brand-name" id="brandName">ال سمير للتوريدات الفندقيه</div>
       <div class="brand-sub" id="brandSub">توريدات · خزنة ومخزن</div>
     </div>
+    <button class="icon-btn" data-act="export-pdf" aria-label="تصدير PDF">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8z"/><path d="M14 3v5h5"/><path d="M8.6 13h6.8M8.6 17h4.2"/></svg>
+    </button>
     <button class="icon-btn" data-act="backup" aria-label="نسخة احتياطية">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5-5 5 5"/><path d="M12 5v12"/></svg>
     </button>
@@ -761,14 +764,14 @@ function openDocNos(partyId, kind) {
 }
 /* الإجماليات اللي بتظهر في الرئيسية */
 function homeTotals() {
-  var sales = 0, coll = 0, spent = 0;
+  var sales = 0, coll = 0, spent = 0, paid = 0;
   state.invoices.forEach(function (d) { if (d.kind === 'invoice') sales += docTotal(d); });
   /* 23-12-2026: التحصيلات = كل سندات القبض. والمصاريف = المصاريف المسجلة بس، زي «مصاريف الشهر»
      و«تقرير المصاريف» — مدفوعات الموردين والمرتبات تدفق نقدي في الخزنة مش مصروف جديد،
      فلو اتحسبوا هنا الرقم بيتضاعف ويطلع أكبر من الحقيقي. */
-  state.vouchers.forEach(function (v) { if (v.kind === 'in') coll += num(v.amount); });
+  state.vouchers.forEach(function (v) { if (v.kind === 'in') coll += num(v.amount); else paid += num(v.amount); });
   state.expenses.forEach(function (e) { spent += num(e.amount); });
-  return { sales: r2(sales), coll: r2(coll), spent: r2(spent), cash: cashBalance() };
+  return { sales: r2(sales), coll: r2(coll), spent: r2(spent), paid: r2(paid), cash: cashBalance() };
 }
 
 /* 21-12-2026: المستند بيفضل على جانبه الصح جوه الحساب المربوط.
@@ -1485,6 +1488,7 @@ function viewHome() {
     '<div class="tot-row" data-act="go-docs" data-t="invoice"><span class="k">إجمالي المبيعات</span><span class="v tnum">' + fmtN(ht.sales) + '</span></div>' +
     '<div class="tot-row" data-act="go" data-screen="cash"><span class="k">إجمالي التحصيلات</span><span class="v in tnum">' + fmtN(ht.coll) + '</span></div>' +
     '<div class="tot-row" data-act="go" data-screen="cash"><span class="k">إجمالي المصاريف</span><span class="v out tnum">' + fmtN(ht.spent) + '</span></div>' +
+    '<div class="tot-row" data-act="go" data-screen="cash"><span class="k">إجمالي المدفوعات</span><span class="v out tnum">' + fmtN(ht.paid) + '</span></div>' +
     '</div>';
   h += bkLineHTML();
   h += cloudHomeChip();
@@ -3111,6 +3115,123 @@ function dFoot() {
   var s = state.settings;
   return '<div class="d-foot">' + (s.footer ? esc(s.footer) : '') + '</div>';
 }
+/* 23-12-2026: «باك أب متشاف» — PDF فيه كل الحركات، بنفس طريقة طباعة الكشف:
+   بيتبني HTML ويطبع من نفس #printArea، والأرقام جاية من homeTotals نفسها اللي الكارت بيقرا منها. */
+function pdfTableHTML(head, rows) {
+  return '<table><thead><tr>' + head.map(function (c) {
+    return '<th' + (c.w ? ' style="width:' + c.w + '"' : '') + '>' + c.t + '</th>';
+  }).join('') + '</tr></thead><tbody>' + rows + '</tbody></table>';
+}
+function pdfSecHTML(title, body, brk) {
+  return '<div' + (brk ? ' style="page-break-before:always"' : '') + '>' +
+    '<div class="d-title" style="margin-top:12px"><b>' + title + '</b></div>' + body + '</div>';
+}
+function pdfSumHTML(rows) {
+  return '<div class="d-tot"><table>' + rows.map(function (r) {
+    return '<tr' + (r.g ? ' class="grand"' : '') + '><td class="k">' + r.k + '</td><td class="n">' + fmtN(r.v) + '</td></tr>';
+  }).join('') + '</table></div>';
+}
+function exportBackupPDF() {
+  var ht = homeTotals();
+  var today = todayStr();
+  var stamp = nowISO().slice(11, 16);
+  var h = '<div class="doc">' + coHead();
+  h += '<div class="d-title"><b>باك أب كامل — كل الحركات</b><span>حتى ' + fmtDate(today) + ' · ' + stamp + '</span></div>';
+  h += pdfSumHTML([
+    { k: 'إجمالي المبيعات', v: ht.sales },
+    { k: 'إجمالي التحصيلات', v: ht.coll },
+    { k: 'إجمالي المدفوعات', v: ht.paid },
+    { k: 'إجمالي المصاريف', v: ht.spent },
+    { k: 'رصيد الخزنة', v: ht.cash, g: true }
+  ]);
+
+  var invs = state.invoices.filter(function (d) { return d.kind === 'invoice'; })
+    .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  var tS = 0, tP = 0;
+  var rInv = invs.map(function (d) {
+    var t = docTotal(d), p = docPaid(d); tS += t; tP += p;
+    return '<tr><td class="c">' + d.no + '</td><td class="c">' + fmtDate(d.date) + '</td><td>' + esc(partyName(d.partyId)) + '</td>' +
+      '<td class="n">' + fmtN(t) + '</td><td class="n">' + fmtN(p) + '</td><td class="n">' + fmtN(r2(t - p)) + '</td></tr>';
+  }).join('');
+  h += pdfSecHTML('فواتير البيع (' + invs.length + ')',
+    pdfTableHTML([{ t: '#', w: '32px' }, { t: 'التاريخ', w: '62px' }, { t: 'العميل' }, { t: 'الإجمالي', w: '62px' }, { t: 'المسدد', w: '62px' }, { t: 'المتبقي', w: '62px' }],
+      rInv || '<tr><td colspan="6" class="c">مفيش فواتير</td></tr>') +
+    pdfSumHTML([{ k: 'إجمالي المبيعات', v: r2(tS) }, { k: 'المسدد', v: r2(tP) }, { k: 'المتبقي', v: r2(tS - tP), g: true }]), false);
+
+  var recs = state.vouchers.filter(function (v) { return v.kind === 'in'; })
+    .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  var tR = 0;
+  var rRec = recs.map(function (v) {
+    tR += num(v.amount);
+    return '<tr><td class="c">' + v.no + '</td><td class="c">' + fmtDate(v.date) + '</td><td>' + (v.partyId ? esc(partyName(v.partyId)) : 'بدون حساب') + '</td>' +
+      '<td class="c">' + esc(v.method || '') + '</td><td class="n">' + fmtN(v.amount) + '</td></tr>';
+  }).join('');
+  h += pdfSecHTML('سندات القبض (' + recs.length + ')',
+    pdfTableHTML([{ t: '#', w: '32px' }, { t: 'التاريخ', w: '62px' }, { t: 'الحساب' }, { t: 'طريقة الدفع', w: '76px' }, { t: 'المبلغ', w: '70px' }],
+      rRec || '<tr><td colspan="5" class="c">مفيش سندات قبض</td></tr>') +
+    pdfSumHTML([{ k: 'إجمالي التحصيلات', v: r2(tR), g: true }]), true);
+
+  var pays = state.vouchers.filter(function (v) { return v.kind === 'out'; })
+    .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  var tPay = 0;
+  var rPay = pays.map(function (v) {
+    tPay += num(v.amount);
+    return '<tr><td class="c">' + v.no + '</td><td class="c">' + fmtDate(v.date) + '</td><td>' + (v.partyId ? esc(partyName(v.partyId)) : esc(v.note || 'بدون حساب')) + '</td>' +
+      '<td class="c">' + esc(v.method || '') + '</td><td class="n">' + fmtN(v.amount) + '</td></tr>';
+  }).join('');
+  h += pdfSecHTML('سندات الصرف (' + pays.length + ')',
+    pdfTableHTML([{ t: '#', w: '32px' }, { t: 'التاريخ', w: '62px' }, { t: 'المستفيد / البيان' }, { t: 'طريقة الدفع', w: '76px' }, { t: 'المبلغ', w: '70px' }],
+      rPay || '<tr><td colspan="5" class="c">مفيش سندات صرف</td></tr>') +
+    pdfSumHTML([{ k: 'إجمالي المدفوعات', v: r2(tPay), g: true }]), true);
+
+  var exps = state.expenses.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  var tE = 0;
+  var rExp = exps.map(function (e) {
+    tE += num(e.amount);
+    return '<tr><td class="c">' + fmtDate(e.date) + '</td><td>' + esc(e.category || '') + '</td><td>' + esc(e.title) + '</td><td class="n">' + fmtN(e.amount) + '</td></tr>';
+  }).join('');
+  h += pdfSecHTML('المصاريف (' + exps.length + ')',
+    pdfTableHTML([{ t: 'التاريخ', w: '62px' }, { t: 'البند', w: '80px' }, { t: 'البيان' }, { t: 'المبلغ', w: '70px' }],
+      rExp || '<tr><td colspan="4" class="c">مفيش مصاريف</td></tr>') +
+    pdfSumHTML([{ k: 'إجمالي المصاريف', v: r2(tE), g: true }]), true);
+
+  var mats = state.materials.slice().sort(function (a, b) { return String(a.code).localeCompare(String(b.code)); });
+  var tVal = 0;
+  var rMat = mats.map(function (m) {
+    var ins = 0, outs = 0;
+    state.matMoves.forEach(function (mv) {
+      if (mv.materialId !== m.id) return;
+      if (mv.kind === 'in') ins += num(mv.qty); else outs += num(mv.qty);
+    });
+    var bal = stockOf(m), val = r2(bal * num(m.cost)); tVal += val;
+    return '<tr><td class="c">' + esc(m.code) + '</td><td>' + esc(m.name) + '</td><td class="c">' + esc(m.unit || '') + '</td>' +
+      '<td class="n">' + fmtQty(m.opening) + '</td><td class="n">' + fmtQty(r2(ins)) + '</td><td class="n">' + fmtQty(r2(outs)) + '</td>' +
+      '<td class="n">' + fmtQty(bal) + '</td><td class="n">' + fmtN(val) + '</td></tr>';
+  }).join('');
+  h += pdfSecHTML('حركة المخزن — ملخص الأصناف (' + mats.length + ')',
+    pdfTableHTML([{ t: 'الكود', w: '52px' }, { t: 'الصنف' }, { t: 'الوحدة', w: '40px' }, { t: 'افتتاحي', w: '46px' }, { t: 'وارد', w: '46px' }, { t: 'صادر', w: '46px' }, { t: 'الرصيد', w: '46px' }, { t: 'القيمة', w: '62px' }],
+      rMat || '<tr><td colspan="8" class="c">مفيش خامات مسجلة</td></tr>') +
+    pdfSumHTML([{ k: 'قيمة المخزن', v: r2(tVal), g: true }]), true);
+
+  var mvs = state.matMoves.slice().sort(function (a, b) {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    return (a.createdAt || '') < (b.createdAt || '') ? -1 : 1;
+  });
+  var rMv = mvs.map(function (mv) {
+    var m = materialById(mv.materialId);
+    return '<tr><td class="c">' + fmtDate(mv.date) + '</td><td>' + esc(m ? (m.code + ' · ' + m.name) : '—') + '</td>' +
+      '<td class="n">' + (mv.kind === 'in' ? fmtQty(mv.qty) : '') + '</td><td class="n">' + (mv.kind === 'out' ? fmtQty(mv.qty) : '') + '</td>' +
+      '<td>' + esc(mv.note || mv.reason || '') + '</td></tr>';
+  }).join('');
+  h += pdfSecHTML('حركة المخزن — التفصيل (' + mvs.length + ')',
+    pdfTableHTML([{ t: 'التاريخ', w: '62px' }, { t: 'الصنف' }, { t: 'وارد', w: '46px' }, { t: 'صادر', w: '46px' }, { t: 'البيان' }],
+      rMv || '<tr><td colspan="5" class="c">مفيش حركات مخزن</td></tr>'), true);
+
+  h += dFoot() + '</div>';
+  var co = (state.settings.company || 'السمير').replace(/[\\/:*?"<>|]/g, ' ').trim();
+  printNow(h, co + ' - باك أب ' + today);
+}
+
 function printNow(html, title) {
   lastDocHTML = html;
   var pa = $('#printArea');
@@ -5997,6 +6118,7 @@ function handleAct(act, ds) {
     case 'settings': pendingLogo = undefined; sheetSettings(); break;
     case 'lock': __applockSheet(); break;
     case 'backup': sheetBackup(); break;
+    case 'export-pdf': exportBackupPDF(); break;
     case 'cloud': cloudSheet(); break;
     case 'cloud-save-cfg':
       if (cloudSetCfg($('#clUrl').value, $('#clKey').value)) { closeSheet(); toast('اتظبط — سجّل دخول'); cloudSheet(); render(); }
