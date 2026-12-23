@@ -1336,6 +1336,9 @@ function renderTabs() {
 }
 
 function render() {
+  /* 23-12-2026: لو البحث مفتوح والكيبورد شغال، منسيبش الفوكس يضيع لو الشاشة اتعادت */
+  var __aEl = document.activeElement;
+  var __keep = (__aEl && __aEl.id && SEARCH_MAP[__aEl.id]) ? { id: __aEl.id, pos: __aEl.selectionStart } : null;
   renderTop();
   renderTabs();
   $$('.screen').forEach(function (s) { s.classList.toggle('active', s.id === 's-' + ui.screen); });
@@ -1348,6 +1351,43 @@ function render() {
       'افتح الملف من تطبيق الملفات بكروم (مش من داخل معاينة)، أو اعمل باك أب قبل ما تقفل الصفحة. أي حاجة تكتبها دلوقتي هتضيع لو قفلت.</div></div>');
   }
   $('#fab').style.display = (ui.screen === 'more' || ui.screen === 'home') ? 'none' : 'flex';
+  if (__keep) {
+    var __nEl = document.getElementById(__keep.id);
+    if (__nEl && document.activeElement !== __nEl) {
+      try { __nEl.focus(); if (__keep.pos !== null) __nEl.setSelectionRange(__keep.pos, __keep.pos); } catch (e) {}
+    }
+  }
+}
+
+/* 23-12-2026: البحث المباشر كان بيعيد بناء القايمة مع كل حرف. على الموبايل ده كان بيقفل
+   الكيبورد (بالذات مع الكتابة العربية اللي بتمر بمرحلة تركيب composition)، لأن الـ IME
+   بيلغي التركيب لما الـ DOM يتغير تحته. دلوقتي: التحديث مؤجّل 100 مللي، ومتوقف خالص
+   أثناء التركيب، وبعد التحديث بنرجّع الفوكس والمكان لو اتغيّروا. */
+var sTimer = null, sComposing = false;
+var SEARCH_MAP = {
+  docSearch: function (v) { ui.docQ = v; var el = $('#docList'); if (el) el.innerHTML = docListHTML(); },
+  accSearch: function (v) { ui.accQ = v; var el = $('#partyList'); if (el) el.innerHTML = partyListHTML(); },
+  matSearch: function (v) { ui.matQ = v; var el = $('#matList'); if (el) el.innerHTML = matListHTML(); },
+  pickQ: function (v) { var el = $('#pickList'); if (el) el.innerHTML = pickListHTML(); },
+  qiQ: function (v) { qiState.q = v; qiState.limit = 80; var el = $('#qiList'); if (el) el.innerHTML = qiListHTML(); }
+};
+function applySearch(id) {
+  var inp = document.getElementById(id), fn = SEARCH_MAP[id];
+  if (!inp || !fn) return;
+  var had = document.activeElement === inp, pos = inp.selectionStart;
+  fn(inp.value);
+  if (had && document.activeElement !== inp) { try { inp.focus(); } catch (e) {} }
+  if (had && pos !== null && document.activeElement === inp) { try { inp.setSelectionRange(pos, pos); } catch (e) {} }
+}
+function queueSearch(id) {
+  if (sComposing) return;
+  clearTimeout(sTimer);
+  sTimer = setTimeout(function () { applySearch(id); }, 100);
+}
+function flushSearch(id) {
+  if (!SEARCH_MAP[id]) return;
+  clearTimeout(sTimer);
+  applySearch(id);
 }
 
 /* ---------- shared rows ---------- */
@@ -1553,7 +1593,7 @@ function viewDocs() {
   h += '<div class="seg four-seg">' + tabs.map(function (t) {
     return '<button class="' + (ui.docTab === t[0] ? 'on' : '') + '" data-act="doc-tab" data-t="' + t[0] + '">' + t[1] + '</button>';
   }).join('') + '</div>';
-  h += '<input class="search" id="docSearch" placeholder="' + (ui.docTab === 'proforma' ? 'دوّر باسم العميل أو رقم أمر التشغيل' : ui.docTab === 'quotes' ? 'دوّر باسم العميل أو رقم عرض السعر' : 'دوّر باسم العميل أو رقم المستند') + '" value="' + esc(ui.docQ) + '">';
+  h += '<input class="search" id="docSearch" autocomplete="off" enterkeyhint="search" placeholder="' + (ui.docTab === 'proforma' ? 'دوّر باسم العميل أو رقم أمر التشغيل' : ui.docTab === 'quotes' ? 'دوّر باسم العميل أو رقم عرض السعر' : 'دوّر باسم العميل أو رقم المستند') + '" value="' + esc(ui.docQ) + '">';
   h += '<div class="card"><div id="docList">' + docListHTML() + '</div></div>';
   return h;
 }
@@ -1615,7 +1655,7 @@ function viewAccounts() {
       '<div class="stat"><span class="lbl">' + (ui.accTab === 'customer' ? 'لهم عندنا (صافي)' : 'لينا عندهم (صافي)') + '</span>' +
       '<span class="val tnum">' + fmtN(t.adv) + '</span></div></div>';
   }
-  h += '<input class="search" id="accSearch" placeholder="دوّر بالاسم أو التليفون" value="' + esc(ui.accQ) + '">';
+  h += '<input class="search" id="accSearch" autocomplete="off" placeholder="دوّر بالاسم أو التليفون" value="' + esc(ui.accQ) + '">';
   if (!isL) {
     var pl = possibleLinkPairs();
     if (pl.length) {
@@ -1873,7 +1913,7 @@ function qiSyncRow(key) {
 function sheetQuoteItems() {
   quoteEnsureLids();
   var c = qiCounts();
-  var body = '<input class="search" id="qiQ" placeholder="دوّر بالاسم أو الكود" value="' + esc(qiState.q) + '">' +
+  var body = '<input class="search" id="qiQ" autocomplete="off" placeholder="دوّر بالاسم أو الكود" value="' + esc(qiState.q) + '">' +
     '<div class="btn-row" style="margin:10px 0 6px">' +
       '<button class="btn sm ghost" data-act="q-all">علّم الكل</button>' +
       '<button class="btn sm ghost" data-act="q-none">شيل الكل</button></div>' +
@@ -3581,7 +3621,7 @@ function viewStore() {
       return '<button class="chip' + (ui.matGroup === c[0] ? ' on' : '') + '" data-act="store-filter" data-g="' + esc(c[0]) + '">' + esc(c[1]) + '</button>';
     }).join('') + '</div>';
   }
-  h += '<input class="search" id="matSearch" placeholder="دوّر بالكود أو اسم الخامة" value="' + esc(ui.matQ) + '">';
+  h += '<input class="search" id="matSearch" autocomplete="off" placeholder="دوّر بالكود أو اسم الخامة" value="' + esc(ui.matQ) + '">';
   h += '<div class="card"><div id="matList">' + matListHTML() + '</div></div>';
   return h;
 }
@@ -3859,7 +3899,7 @@ function pickListHTML() {
 
 function sheetMatPick(i) {
   pickIdx = num(i);
-  openSheet('اختيار خامة', '<input class="search" id="pickQ" placeholder="دوّر بالكود أو الاسم"><div id="pickList" class="picklist">' + pickListHTML() + '</div>',
+  openSheet('اختيار خامة', '<input class="search" id="pickQ" autocomplete="off" placeholder="دوّر بالكود أو الاسم"><div id="pickList" class="picklist">' + pickListHTML() + '</div>',
     '<button class="btn ghost block" data-act="back-to-doc">رجوع للمستند</button>');
 }
 
@@ -6560,14 +6600,22 @@ function bind() {
     handleAct(act, b.dataset || {});
   });
 
+  document.addEventListener('compositionstart', function (e) {
+    if (e.target && SEARCH_MAP[e.target.id]) sComposing = true;
+  }, true);
+  document.addEventListener('compositionend', function (e) {
+    if (!e.target || !SEARCH_MAP[e.target.id]) return;
+    sComposing = false;
+    flushSearch(e.target.id);
+  }, true);
+  document.addEventListener('focusout', function (e) {
+    if (e.target && SEARCH_MAP[e.target.id]) flushSearch(e.target.id);
+  }, true);
+
   document.addEventListener('input', function (e) {
     var t = e.target;
     if (!t) return;
-    if (t.id === 'docSearch') { ui.docQ = t.value; var dl = $('#docList'); if (dl) dl.innerHTML = docListHTML(); return; }
-    if (t.id === 'accSearch') { ui.accQ = t.value; var pl = $('#partyList'); if (pl) pl.innerHTML = partyListHTML(); return; }
-    if (t.id === 'matSearch') { ui.matQ = t.value; var ml = $('#matList'); if (ml) ml.innerHTML = matListHTML(); return; }
-    if (t.id === 'pickQ') { var pk = $('#pickList'); if (pk) pk.innerHTML = pickListHTML(); return; }
-    if (t.id === 'qiQ') { qiState.q = t.value; qiState.limit = 80; var qi2 = $('#qiList'); if (qi2) qi2.innerHTML = qiListHTML(); return; }
+    if (SEARCH_MAP[t.id]) { queueSearch(t.id); return; }
     if (t.id === 'mvQty' || t.id === 'mvPrice') { updateMvTotals($('#mvExp') ? 'out' : 'in', ''); return; }
     if (t.id === 'dDiscount' || t.id === 'dPaid') { updateDocTotals(); return; }
     if (t.id === 'vAmount') { var vpA = $('#vPrev'); if (vpA) vpA.innerHTML = voucherPreviewHTML($('#vParty') ? $('#vParty').value : '', t.value); return; }
