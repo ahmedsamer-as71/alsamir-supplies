@@ -763,7 +763,10 @@ function openDocNos(partyId, kind) {
 function homeTotals() {
   var sales = 0, coll = 0, spent = 0;
   state.invoices.forEach(function (d) { if (d.kind === 'invoice') sales += docTotal(d); });
-  state.vouchers.forEach(function (v) { if (v.kind === 'in') coll += num(v.amount); else spent += num(v.amount); });
+  /* 23-12-2026: التحصيلات = كل سندات القبض. والمصاريف = المصاريف المسجلة بس، زي «مصاريف الشهر»
+     و«تقرير المصاريف» — مدفوعات الموردين والمرتبات تدفق نقدي في الخزنة مش مصروف جديد،
+     فلو اتحسبوا هنا الرقم بيتضاعف ويطلع أكبر من الحقيقي. */
+  state.vouchers.forEach(function (v) { if (v.kind === 'in') coll += num(v.amount); });
   state.expenses.forEach(function (e) { spent += num(e.amount); });
   return { sales: r2(sales), coll: r2(coll), spent: r2(spent), cash: cashBalance() };
 }
