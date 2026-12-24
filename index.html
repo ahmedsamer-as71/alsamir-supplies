@@ -6285,6 +6285,28 @@ function handleAct(act, ds) {
   }
 }
 
+
+/* 24-12-2026: رقم المستند ما يتكررش بعد المزامنة بين جهازين.
+   العداد بياخد الأكبر عند الدمج، ولو لسه فيه تعارض بنعدّي على الأرقام المستخدمة. */
+function nextDocNo(kind) {
+  var n = num(state.counters[kind]) + 1, guard = 0;
+  function used(x) {
+    if (kind === 'invoice' || kind === 'supply' || kind === 'proforma') {
+      return state.invoices.some(function (d) { return d.kind === kind && num(d.no) === x; });
+    }
+    if (kind === 'quote') return (state.quotes || []).some(function (q) { return num(q.no) === x; });
+    if (kind === 'receipt' || kind === 'payment') {
+      var k = kind === 'receipt' ? 'in' : 'out';
+      return state.vouchers.some(function (v) { return v.kind === k && num(v.no) === x; });
+    }
+    if (kind === 'expense') return state.expenses.some(function (e) { return num(e.no) === x; });
+    return false;
+  }
+  while (used(n) && guard < 5000) { n++; guard++; }
+  state.counters[kind] = n;
+  return n;
+}
+
 function saveDoc() {
   if (!draft) return;
   var partyId = $('#dParty').value;
@@ -6309,9 +6331,9 @@ function saveDoc() {
   if (subAll > 0 && disc >= subAll) { toast('الخصم (' + fmtN(disc) + ') أكبر من أو يساوي الإجمالي (' + fmtN(subAll) + ') — قلّل الخصم'); return; }
 
   if (!draft.id) {
-    state.counters[draft.kind] = num(state.counters[draft.kind]) + 1;
+    var docNo = nextDocNo(draft.kind);
     var d = {
-      id: uid('doc'), kind: draft.kind, no: state.counters[draft.kind], date: date, partyId: partyId,
+      id: uid('doc'), kind: draft.kind, no: docNo, date: date, partyId: partyId,
       lines: lines, discount: disc, note: note, createdAt: nowISO()
     };
     state.invoices.push(d);
@@ -6326,9 +6348,9 @@ function saveDoc() {
     if (paid > total) paid = total;
     if (paid > 0) {
       var ck = draft.kind === 'invoice' ? 'receipt' : 'payment';
-      state.counters[ck] = num(state.counters[ck]) + 1;
+      var payNo = nextDocNo(ck);
       state.vouchers.push({
-        id: uid('v'), kind: draft.kind === 'invoice' ? 'in' : 'out', no: state.counters[ck], date: date,
+        id: uid('v'), kind: draft.kind === 'invoice' ? 'in' : 'out', no: payNo, date: date,
         amount: r2(paid), partyId: partyId, invoiceId: d.id, method: 'نقدي',
         note: 'دفعة على ' + (draft.kind === 'invoice' ? 'فاتورة' : 'أمر توريد') + ' #' + d.no, createdAt: nowISO()
       });
@@ -6597,9 +6619,9 @@ function saveVoucher(id, kind) {
     v.date = date; v.amount = r2(amount); v.partyId = partyId; v.method = method; v.note = note;
   } else {
     var k = kind === 'in' ? 'receipt' : 'payment';
-    state.counters[k] = num(state.counters[k]) + 1;
+    var vNo = nextDocNo(k);
     state.vouchers.push({
-      id: uid('v'), kind: kind, no: state.counters[k], date: date, amount: r2(amount),
+      id: uid('v'), kind: kind, no: vNo, date: date, amount: r2(amount),
       partyId: partyId, method: method, note: note, invoiceId: '', createdAt: nowISO()
     });
   }
@@ -6721,9 +6743,9 @@ function savePay(id) {
   var amount = num($('#payAmount').value);
   if (!(amount > 0)) { toast('اكتب مبلغ صحيح'); return; }
   var ck = d.kind === 'invoice' ? 'receipt' : 'payment';
-  state.counters[ck] = num(state.counters[ck]) + 1;
+  var payNo2 = nextDocNo(ck);
   state.vouchers.push({
-    id: uid('v'), kind: d.kind === 'invoice' ? 'in' : 'out', no: state.counters[ck],
+    id: uid('v'), kind: d.kind === 'invoice' ? 'in' : 'out', no: payNo2,
     date: $('#payDate').value || todayStr(), amount: r2(amount), partyId: d.partyId, invoiceId: d.id,
     method: $('#payMethod').value, note: ($('#payNote').value || '').trim() || ('دفعة على ' + (d.kind === 'invoice' ? 'فاتورة' : 'أمر توريد') + ' #' + d.no),
     createdAt: nowISO()
