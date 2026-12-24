@@ -94,8 +94,9 @@ h1,h2,h3,h4{margin:0; font-weight:700}
 .two .span2{grid-column:1/-1}
 /* --- اختيار العميل/المورد بالكتابة (24-12-2026) --- */
 .pcombo{position:relative}
+.pcombo .pc-wrap{position:relative}
 .pcombo .pc-in{padding-left:36px}
-.pcombo .pc-mag{position:absolute; left:12px; top:50%; transform:translateY(-50%); color:#8a9994; font-size:16px; line-height:1; pointer-events:none}
+.pcombo .pc-mag{position:absolute; left:12px; top:50%; transform:translateY(-50%); color:#8a9994; display:flex; align-items:center; pointer-events:none}
 .pcombo.has-val .pc-mag{display:none}
 .pcombo .pc-x{display:none; position:absolute; left:8px; top:50%; transform:translateY(-50%); width:26px; height:26px; border:0; border-radius:8px; background:#f1f4f3; color:var(--muted); font-size:12px; line-height:1; cursor:pointer}
 .pcombo.has-val .pc-x{display:block}
@@ -640,10 +641,12 @@ function partyComboHTML(id, kind, selected, placeholder, opt) {
   var sel = selected ? party(selected) : null;
   return '<div class="pcombo' + (sel ? ' has-val' : '') + '" data-pc="' + id + '" data-kind="' + (kind || 'any') + '"' +
     (opt.empty ? ' data-empty="1"' : '') + '>' +
-    '<input class="input pc-in" id="' + id + 'Txt" autocomplete="off" spellcheck="false" placeholder="' +
-      esc(placeholder || 'اكتب الاسم…') + '" value="' + esc(sel ? sel.name : '') + '">' +
-    '<span class="pc-mag">⌕</span>' +
-    '<button type="button" class="pc-x" data-pc-clear="1">✕</button>' +
+    '<div class="pc-wrap">' +
+      '<input class="input pc-in" id="' + id + 'Txt" autocomplete="off" spellcheck="false" placeholder="' +
+        esc(placeholder || 'اكتب الاسم…') + '" value="' + esc(sel ? sel.name : '') + '">' +
+      '<span class="pc-mag"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.7-3.7"></path></svg></span>' +
+      '<button type="button" class="pc-x" data-pc-clear="1">✕</button>' +
+    '</div>' +
     '<input type="hidden" id="' + id + '" value="' + esc(selected || '') + '">' +
     '<div class="pc-list"></div>' +
     '</div>';
