@@ -236,6 +236,9 @@ h1,h2,h3,h4{margin:0; font-weight:700}
 .doc .d-box .k{font-size:10px; color:#777; margin-bottom:2px}
 .doc .d-box .v{font-weight:700; font-size:12.5px}
 .doc table{width:100%; border-collapse:collapse; font-size:11.5px; margin-top:4px}
+/* 24-12-2026: صفوف كشف الحساب في الـPDF — البيان ما يلتفش والأرقام ما تتقطعش */
+.doc table td,.doc table th{white-space:nowrap; vertical-align:top}
+.doc table td:nth-child(2){white-space:normal; word-break:break-word; min-width:150px}
 .doc thead th{background:#e9f0ed; color:#123a31; padding:6px 5px; font-weight:700; font-size:11.5px; border:1px solid #cdd9d5; -webkit-print-color-adjust:exact; print-color-adjust:exact}
 .doc tbody td{border:1px solid #dfe6e3; padding:5px; vertical-align:top}
 .doc tbody tr:nth-child(even) td{background:#f8faf9}
@@ -620,7 +623,30 @@ function stockOf(m) {
   state.matMoves.forEach(function (mv) { if (mv.materialId === m.id) q += mv.kind === 'in' ? num(mv.qty) : -num(mv.qty); });
   return r2(q);
 }
-function matValue(m) { return r2(stockOf(m) * num(m.cost)); }
+/* 24-12-2026: قيمة المخزن بالمتوسط المرجّح — سعر آخر توريد ما يعيدش تقييم الرصيد القديم كله.
+   بنمشي على حركات الصنف بالترتيب: الوارد بيحدّث المتوسط، والصادر بيخرج بالمتوسط الحالي. */
+function matAvgCost(m) {
+  if (!m) return 0;
+  var moves = matMovesOf(m.id).slice().sort(function (a, b) {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    var ac = a.createdAt || '', bc = b.createdAt || '';
+    return ac < bc ? -1 : ac > bc ? 1 : 0;
+  });
+  var qty = num(m.opening), avg = num(m.cost);
+  moves.forEach(function (mv) {
+    var q = num(mv.qty), c = num(mv.cost);
+    if (mv.kind === 'in') {
+      var newQty = qty + q;
+      if (newQty > 0) avg = ((qty > 0 ? qty * avg : 0) + q * c) / newQty;
+      else if (c > 0) avg = c;
+      qty = newQty;
+    } else {
+      qty = qty - q;
+    }
+  });
+  return r2(avg);
+}
+function matValue(m) { return r2(stockOf(m) * (matAvgCost(m) || num(m.cost))); }
 function stockValue() { return r2(state.materials.reduce(function (s, m) { return s + matValue(m); }, 0)); }
 function matLow(m) { return num(m.min) > 0 && stockOf(m) <= num(m.min); }
 /* ---------- آخر سعر وردت بيه (سعر الشراء) — مستقل تمامًا عن سعر البيع ---------- */
@@ -783,6 +809,9 @@ function openDocNos(partyId, kind) {
 function homeTotals() {
   var sales = 0, coll = 0, spent = 0, paid = 0;
   state.invoices.forEach(function (d) { if (d.kind === 'invoice') sales += docTotal(d); });
+  /* 24-12-2026: أوامر التشغيل المفتوحة بتتحسب في المبيعات، لأن عربونها بيتحسب في التحصيلات.
+     أول ما تتحول فاتورة بتخرج من هنا وتدخل هناك — مفيش عدّ مرتين. */
+  state.proformas.forEach(function (p) { if (proformaState(p) === 'open') sales += docTotal(p); });
   /* 23-12-2026: التحصيلات = كل سندات القبض. والمصاريف = المصاريف المسجلة بس، زي «مصاريف الشهر»
      و«تقرير المصاريف» — مدفوعات الموردين والمرتبات تدفق نقدي في الخزنة مش مصروف جديد،
      فلو اتحسبوا هنا الرقم بيتضاعف ويطلع أكبر من الحقيقي. */
