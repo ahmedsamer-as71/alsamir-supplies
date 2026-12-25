@@ -1,5 +1,5 @@
 /* ال سمير للتوريدات الفندقيه - service worker (offline shell) */
-var CACHE = 'alsamir-supplies-v23';
+var CACHE = 'alsamir-supplies-v24';
 var SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './maskable-512.png'];
 
 self.addEventListener('install', function (e) {
